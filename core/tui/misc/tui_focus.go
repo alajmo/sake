@@ -84,11 +84,25 @@ func FocusPrevious(elements []*TItem) *tview.Primitive {
 	return &nextFocusItem.Primitive
 }
 
-func FocusPage(event *tcell.EventKey, focusable []*TItem) {
+func FocusPage(event *tcell.EventKey, focusable []*TItem) *tview.Primitive {
 	i := int(event.Rune()-'0') - 1
-	if i < len(focusable) {
-		App.SetFocus(focusable[i].Box)
+	if i < 0 || i >= len(focusable) {
+		return nil
 	}
+
+	// Focus the widget itself (not its embedded Box, whose input handler doesn't
+	// drive Table/Tree/List navigation) and update borders the same way
+	// FocusNext/FocusPrevious do, so the jumped-to pane is both interactive and
+	// visibly focused.
+	for _, element := range focusable {
+		element.Box.SetBorderColor(STYLE_BORDER.Fg)
+	}
+
+	focusItem := focusable[i]
+	focusItem.Box.SetBorderColor(STYLE_BORDER_FOCUS.Fg)
+	App.SetFocus(focusItem.Primitive)
+
+	return &focusItem.Primitive
 }
 
 func FocusPreviousPage() {

@@ -67,6 +67,7 @@ func (app *App) Reload() {
 
 func (app *App) setupApp(config *dao.Config) {
 	misc.Config = config
+	misc.ReloadConfig = app.Reload
 
 	// Load styles
 	misc.LoadStyles()

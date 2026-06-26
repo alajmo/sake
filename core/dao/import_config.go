@@ -434,19 +434,7 @@ func (c *ConfigYAML) loadResources(cr *ConfigResources) {
 			cr.ConfigErrors = append(cr.ConfigErrors, configError)
 		} else {
 			servers, serverErrors := c.ParseServersYAML()
-			// Only add servers that don't already exist (avoid duplicates from imports)
-			for _, server := range servers {
-				exists := false
-				for _, existing := range cr.Servers {
-					if existing.Name == server.Name {
-						exists = true
-						break
-					}
-				}
-				if !exists {
-					cr.Servers = append(cr.Servers, server)
-				}
-			}
+			cr.Servers = append(cr.Servers, servers...)
 			cr.ServerErrors = append(cr.ServerErrors, serverErrors...)
 		}
 	}
@@ -776,6 +764,30 @@ func checkDuplicateObjects(config Config) string {
 	for _, id := range themeIDS {
 		if len(themes[id]) > 1 {
 			err := &FoundDuplicateObjects{Name: id, Type: "theme", Values: themes[id]}
+			errString = fmt.Sprintf("%s%s\n\n", errString, err.Error())
+		}
+	}
+
+	// Server
+	//
+	// Servers are keyed by Name, the same identifier GetServer resolves. Multi-host
+	// servers expand to distinct names (key-0, key-1, ...), so only genuinely
+	// clashing names (e.g. the same key defined across two imports) are reported.
+	serverIDS := []string{}
+	visitedServers := make(map[string]bool, 0)
+	servers := make(map[string][]string, 0)
+	for _, s := range config.Servers {
+		servers[s.Name] = append(servers[s.Name], s.context)
+		_, exists := visitedServers[s.Name]
+		if !exists {
+			serverIDS = append(serverIDS, s.Name)
+			visitedServers[s.Name] = true
+		}
+	}
+
+	for _, id := range serverIDS {
+		if len(servers[id]) > 1 {
+			err := &FoundDuplicateObjects{Name: id, Type: "server", Values: servers[id]}
 			errString = fmt.Sprintf("%s%s\n\n", errString, err.Error())
 		}
 	}

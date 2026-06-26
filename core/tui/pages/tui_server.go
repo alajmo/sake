@@ -5,6 +5,7 @@ import (
 	"github.com/rivo/tview"
 
 	"github.com/alajmo/sake/core/dao"
+	"github.com/alajmo/sake/core/tui/components"
 	"github.com/alajmo/sake/core/tui/misc"
 	"github.com/alajmo/sake/core/tui/views"
 )
@@ -47,11 +48,15 @@ func CreateServersPage(
 		serverPage.AddItem(p.serverData.TagView.Root, 25, 0, false)
 	}
 
+	// This page's own search input (registered so SwitchToPage can activate it).
+	search := components.CreateSearch()
+	misc.PageSearch["servers"] = search
+
 	page := tview.NewFlex().
 		SetDirection(tview.FlexRow).
 		AddItem(serverPage, 0, 1, true).
 		AddItem(infoView, 1, 0, false).
-		AddItem(misc.Search, 1, 0, false)
+		AddItem(search, 1, 0, false)
 
 	// Focusable
 	p.focusable = p.updateServerFocusable()
@@ -82,7 +87,9 @@ func CreateServersPage(
 				p.serverData.Emitter.Publish(misc.Event{Name: "filter_servers", Data: ""})
 				return nil
 			case '1', '2', '3', '4', '5', '6', '7', '8', '9':
-				misc.FocusPage(event, p.focusable)
+				if next := misc.FocusPage(event, p.focusable); next != nil {
+					misc.ServersLastFocus = next
+				}
 				return nil
 			}
 		}

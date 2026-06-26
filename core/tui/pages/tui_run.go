@@ -79,11 +79,15 @@ func CreateRunPage(
 		AddPage("run-selection", selectionPage, true, true).
 		AddPage("run-output", outputPage, true, false)
 
+	// This page's own search input (registered so SwitchToPage can activate it).
+	search := components.CreateSearch()
+	misc.PageSearch["run"] = search
+
 	// Main page
 	page := tview.NewFlex().
 		SetDirection(tview.FlexRow).
 		AddItem(pages, 0, 1, true).
-		AddItem(misc.Search, 1, 0, false)
+		AddItem(search, 1, 0, false)
 
 	// Focus
 	r.focusable = r.updateSelectionFocusable()
@@ -146,7 +150,9 @@ func CreateRunPage(
 					r.taskData.Emitter.Publish(misc.Event{Name: "filter_tasks", Data: ""})
 					return nil
 				case '1', '2', '3', '4', '5', '6', '7', '8', '9':
-					misc.FocusPage(event, r.focusable)
+					if next := misc.FocusPage(event, r.focusable); next != nil {
+						misc.RunLastFocus = next
+					}
 					return nil
 				}
 			}

@@ -5,6 +5,7 @@ import (
 	"github.com/rivo/tview"
 
 	"github.com/alajmo/sake/core/dao"
+	"github.com/alajmo/sake/core/tui/components"
 	"github.com/alajmo/sake/core/tui/misc"
 	"github.com/alajmo/sake/core/tui/views"
 )
@@ -32,12 +33,16 @@ func CreateTasksPage(tasks []dao.Task) *tview.Flex {
 	// Pages for table/tree toggle
 	taskViewPages := p.createTaskViewPages(taskData)
 
+	// This page's own search input (registered so SwitchToPage can activate it).
+	search := components.CreateSearch()
+	misc.PageSearch["tasks"] = search
+
 	// Page
 	page := tview.NewFlex().
 		SetDirection(tview.FlexRow).
 		AddItem(taskViewPages, 0, 1, true).
 		AddItem(infoView, 1, 0, false).
-		AddItem(misc.Search, 1, 0, false)
+		AddItem(search, 1, 0, false)
 
 	// Focusable
 	p.focusable = p.updateTaskFocusable(taskData)
@@ -66,7 +71,9 @@ func CreateTasksPage(tasks []dao.Task) *tview.Flex {
 				taskData.Emitter.Publish(misc.Event{Name: "filter_tasks", Data: ""})
 				return nil
 			case '1', '2', '3', '4', '5', '6', '7', '8', '9':
-				misc.FocusPage(event, p.focusable)
+				if next := misc.FocusPage(event, p.focusable); next != nil {
+					misc.TasksLastFocus = next
+				}
 				return nil
 			}
 		}

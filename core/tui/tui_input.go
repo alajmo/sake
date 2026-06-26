@@ -17,6 +17,34 @@ func HandleInput(app *App) {
 	misc.App.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		currentFocus := misc.App.GetFocus()
 
+		// Modal handling takes precedence over the global nav/reload keys below.
+		// Otherwise F1-F4 would switch the page and move focus behind the still
+		// drawn (fullscreen) modal, and F5 would rebuild the whole UI out from
+		// under it.
+		if components.IsModalOpen() {
+			switch event.Key() {
+			case tcell.KeyEscape:
+				components.CloseModal()
+				return nil
+			case tcell.KeyRune:
+				switch event.Rune() {
+				case 'q':
+					// Close the front modal (like Escape) rather than quitting the
+					// app, so a stray 'q' while navigating a form modal (e.g. the
+					// Ctrl-o options modal) doesn't kill the TUI.
+					components.CloseModal()
+					return nil
+				case 'd':
+					// Close describe modal with 'd' key
+					if components.CloseDescribeModal() {
+						return nil
+					}
+				}
+			}
+			return event
+		}
+
+		// Global nav / reload keys
 		switch event.Key() {
 		case tcell.KeyF1:
 			SwitchToPage("run")
@@ -40,27 +68,6 @@ func HandleInput(app *App) {
 		case tcell.KeyF6:
 			misc.App.Sync()
 			return nil
-		}
-
-		// Modal
-		if components.IsModalOpen() {
-			switch event.Key() {
-			case tcell.KeyEscape:
-				components.CloseModal()
-				return nil
-			case tcell.KeyRune:
-				switch event.Rune() {
-				case 'q':
-					misc.App.Stop()
-					return nil
-				case 'd':
-					// Close describe modal with 'd' key
-					if components.CloseDescribeModal() {
-						return nil
-					}
-				}
-			}
-			return event
 		}
 
 		// Search
@@ -133,7 +140,10 @@ func HandleInput(app *App) {
 		return event
 	})
 
-	misc.Search.SetChangedFunc(func(query string) {
+	// Each page owns its own search input, but they all drive the same search
+	// state and act on whichever content pane is currently focused
+	// (misc.PreviousPane), so wire the same handler onto all of them.
+	searchChanged := func(query string) {
 		if query != lastSearchQuery {
 			lastSearchQuery = query
 			lastFoundRow, lastFoundCol = -1, -1
@@ -148,7 +158,10 @@ func HandleInput(app *App) {
 				components.SearchInTree(prevPage, query, &lastFoundRow, searchDirection)
 			}
 		}
-	})
+	}
+	for _, search := range misc.PageSearch {
+		search.SetChangedFunc(searchChanged)
+	}
 }
 
 func handleSearchInput(_ *tcell.EventKey, searchDirection int, lastFoundRow *int, lastFoundCol *int) *tcell.EventKey {

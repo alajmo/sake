@@ -26,6 +26,7 @@ type TTree struct {
 	FilterNodes      func()
 	DescribeNode     func(name string)
 	EditNode         func(name string)
+	SSHNode          func(name string)
 }
 
 type TNode struct {
@@ -50,6 +51,7 @@ func (t *TTree) Create() {
 	t.FilterNodes = func() {}
 	t.DescribeNode = func(name string) {}
 	t.EditNode = func(name string) {}
+	t.SSHNode = func(name string) {}
 
 	tree := tview.NewTreeView().
 		SetRoot(rootNode).
@@ -199,6 +201,14 @@ func (t *TTree) Create() {
 				if ref != nil {
 					name := ref.(string)
 					t.DescribeNode(name)
+				}
+				return nil
+			case 'S': // SSH into server (Shift+S)
+				item := tree.GetCurrentNode()
+				ref := item.GetReference()
+				if ref != nil {
+					name := ref.(string)
+					t.SSHNode(name)
 				}
 				return nil
 			case 'g': // Top

@@ -102,7 +102,13 @@ func (t *TTask) CreateTasksTable(
 
 	// Methods
 	table.IsRowSelected = func(name string) bool {
-		return t.TasksSelected[name]
+		// name is the displayed task Name (column 0); normalize to the canonical
+		// task.ID so the table reflects the same selection set as the tree and run.
+		task, err := misc.Config.GetTaskByNameOrID(name)
+		if err != nil {
+			return false
+		}
+		return t.TasksSelected[task.ID]
 	}
 	table.ToggleSelectRow = func(name string) {
 		t.toggleSelectTask(name)
@@ -233,9 +239,18 @@ func (t *TTask) getTreeHierarchy() []components.TNode {
 }
 
 func (t *TTask) toggleSelectTask(name string) {
-	t.TasksSelected[name] = !t.TasksSelected[name]
-	t.TaskTableView.ToggleSelectCurrentRow(name)
-	t.TaskTreeView.ToggleSelectCurrentNode(name)
+	// name is the table's displayed Name or the tree's node ID; normalize to the
+	// canonical task.ID so selection matches selectAllTasks, the tree, and
+	// GetSelectedTaskObjects (the set that actually runs).
+	task, err := misc.Config.GetTaskByNameOrID(name)
+	if err != nil {
+		return
+	}
+	t.TasksSelected[task.ID] = !t.TasksSelected[task.ID]
+	// Each view finds its row/node by its own identifier: the table by the
+	// displayed Name (column 0), the tree by the node ID.
+	t.TaskTableView.ToggleSelectCurrentRow(task.Name)
+	t.TaskTreeView.ToggleSelectCurrentNode(task.ID)
 }
 
 func (t *TTask) filterTasks() {
@@ -278,7 +293,10 @@ func (t *TTask) unselectAllTasks() {
 }
 
 func (t *TTask) showTaskDescModal(name string) {
-	task, err := misc.Config.GetTask(name)
+	// The table passes the displayed Name while the tree passes the ID; resolve
+	// either so describe works in both views, including tasks with an explicit
+	// `name:` that differs from their key.
+	task, err := misc.Config.GetTaskByNameOrID(name)
 	if err != nil {
 		return
 	}
@@ -327,12 +345,28 @@ func (t *TTask) showTaskDescModal(name string) {
 }
 
 func (t *TTask) editTask(taskName string) {
+	// EditTask looks up by ID, but the table passes the displayed Name; resolve
+	// to the canonical ID first so editing works in both table and tree views.
+	task, err := misc.Config.GetTaskByNameOrID(taskName)
+	if err != nil {
+		return
+	}
+
+	var editErr error
 	misc.App.Suspend(func() {
-		err := misc.Config.EditTask(taskName)
-		if err != nil {
-			return
-		}
+		editErr = misc.Config.EditTask(task.ID)
 	})
+	if editErr != nil {
+		return
+	}
+
+	// Re-read the config so the edit is reflected in the in-memory config used
+	// by subsequent runs and the visible UI, even when --reload is not enabled.
+	// Run in a goroutine (like F5) so the disk I/O does not block the event loop;
+	// Reload marshals the UI rebuild back onto it via QueueUpdateDraw.
+	if misc.ReloadConfig != nil {
+		go misc.ReloadConfig()
+	}
 }
 
 // GetSelectedTasks returns IDs of selected tasks

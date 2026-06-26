@@ -16,8 +16,10 @@ func createPages(
 ) *tview.Pages {
 	appPages := tview.NewPages()
 	navPane := createNav()
-	search := components.CreateSearch()
-	misc.Search = search
+
+	// Each page constructor creates and registers its own search input here;
+	// reset the registry so a reload does not retain inputs from a prior build.
+	misc.PageSearch = map[string]*tview.InputField{}
 
 	runPage := pages.CreateRunPage(tasks, servers, serverTags)
 	execPage := pages.CreateExecPage(servers, serverTags)
@@ -98,6 +100,13 @@ func createNav() *tview.Flex {
 
 func SwitchToPage(pageName string) {
 	misc.MainPage.SwitchToPage(pageName)
+
+	// Point the global Search handle at the page we're switching to so search,
+	// ShowSearch/EmptySearch and the "is search focused" checks all act on the
+	// active page's own input.
+	if search, ok := misc.PageSearch[pageName]; ok {
+		misc.Search = search
+	}
 
 	switch pageName {
 	case "servers":

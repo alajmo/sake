@@ -121,12 +121,16 @@ func CreateExecPage(
 		AddItem(leftPanel, 0, 1, true).
 		AddItem(rightPanel, 0, 1, false)
 
+	// This page's own search input (registered so SwitchToPage can activate it).
+	search := components.CreateSearch()
+	misc.PageSearch["exec"] = search
+
 	// Page with info at bottom
 	page := tview.NewFlex().
 		SetDirection(tview.FlexRow).
 		AddItem(mainLayout, 0, 1, true).
 		AddItem(execInfoView, 1, 0, false).
-		AddItem(misc.Search, 1, 0, false)
+		AddItem(search, 1, 0, false)
 
 	// Focus
 	e.focusable = e.updateExecFocusable()
@@ -189,7 +193,9 @@ func CreateExecPage(
 				e.serverData.Emitter.Publish(misc.Event{Name: "filter_servers", Data: ""})
 				return nil
 			case '1', '2', '3', '4', '5', '6', '7', '8', '9':
-				misc.FocusPage(event, e.focusable)
+				if next := misc.FocusPage(event, e.focusable); next != nil {
+					misc.ExecLastFocus = next
+				}
 				return nil
 			}
 		}

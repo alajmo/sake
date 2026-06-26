@@ -2,6 +2,7 @@ package views
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"sort"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/rivo/tview"
 
+	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
 	"github.com/alajmo/sake/core/tui/components"
 	"github.com/alajmo/sake/core/tui/misc"
@@ -247,6 +249,11 @@ func (s *TServer) CreateServersTree(
 			s.editServer(serverName)
 		}
 	}
+	tree.SSHNode = func(serverName string) {
+		if serverName != "" {
+			s.sshServer(serverName)
+		}
+	}
 
 	return tree
 }
@@ -444,18 +451,14 @@ func (s *TServer) groupServersByCommonPrefix() map[string][]dao.Server {
 	return result
 }
 
-// isIPAddress checks if a string looks like an IP address
+// isIPAddress reports whether host is an IPv4 address. The IP-grouping path
+// (getIPPrefix) groups by the first three octets, so only IPv4 addresses are
+// treated as IPs; anything else (hostnames, IPv6) falls through to hostname
+// grouping. net.ParseIP rejects malformed input like "1abc.2.3.4" and
+// "999.999.999.999" that the previous fmt.Sscanf heuristic accepted.
 func isIPAddress(host string) bool {
-	parts := strings.Split(host, ".")
-	if len(parts) != 4 {
-		return false
-	}
-	for _, part := range parts {
-		if _, err := fmt.Sscanf(part, "%d", new(int)); err != nil {
-			return false
-		}
-	}
-	return true
+	ip := net.ParseIP(host)
+	return ip != nil && ip.To4() != nil
 }
 
 // getIPPrefix returns the first 3 octets of an IP address
@@ -536,7 +539,8 @@ func (s *TServer) filterServers() {
 func (s *TServer) filterTags() {
 	var finalTags []string
 	for _, tag := range s.ServerTags {
-		if strings.Contains(tag, *s.serverTagFilterValue) {
+		// Case-insensitive, matching the server/task name filters above.
+		if strings.Contains(strings.ToLower(tag), strings.ToLower(*s.serverTagFilterValue)) {
 			finalTags = append(finalTags, tag)
 		}
 	}
@@ -614,12 +618,21 @@ func (s *TServer) showServerDescModal(name string) {
 }
 
 func (s *TServer) editServer(serverName string) {
+	var editErr error
 	misc.App.Suspend(func() {
-		err := misc.Config.EditServer(serverName)
-		if err != nil {
-			return
-		}
+		editErr = misc.Config.EditServer(serverName)
 	})
+	if editErr != nil {
+		return
+	}
+
+	// Re-read the config so the edit is reflected in the in-memory config used
+	// by subsequent runs and the visible UI, even when --reload is not enabled.
+	// Run in a goroutine (like F5) so the disk I/O does not block the event loop;
+	// Reload marshals the UI rebuild back onto it via QueueUpdateDraw.
+	if misc.ReloadConfig != nil {
+		go misc.ReloadConfig()
+	}
 }
 
 func (s *TServer) sshServer(serverName string) {
@@ -633,13 +646,22 @@ func (s *TServer) sshServer(serverName string) {
 		return
 	}
 
+	var sshErr error
 	misc.App.Suspend(func() {
 		// Build SSH command args
 		args := []string{}
 
 		// Add identity file if specified
 		if server.IdentityFile != nil && *server.IdentityFile != "" {
-			args = append(args, "-i", *server.IdentityFile)
+			// Expand a leading ~ ourselves: the path is passed straight to exec
+			// (no shell), so a literal "~/..." would not resolve. Reuse the same
+			// resolver the run engine uses for identity files.
+			identityFile, err := core.ExpandPath(*server.IdentityFile)
+			if err != nil {
+				sshErr = err
+				return
+			}
+			args = append(args, "-i", identityFile)
 		}
 
 		// Add port if not default
@@ -675,8 +697,16 @@ func (s *TServer) sshServer(serverName string) {
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
-		cmd.Run()
+		sshErr = cmd.Run()
 	})
+
+	// Surface failures (e.g. bad identity path, connection refused). ssh's own
+	// stderr is shown while suspended but cleared once the TUI redraws, so echo
+	// it into a modal. We're back on the event loop here, so it's safe to mutate
+	// widgets directly (same path as showServerDescModal).
+	if sshErr != nil {
+		components.OpenTextModal("ssh-error-modal", fmt.Sprintf("ssh %s failed: %s", server.Host, sshErr), "SSH Error")
+	}
 }
 
 // GetSelectedServers returns names of selected servers

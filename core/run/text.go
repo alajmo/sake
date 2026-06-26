@@ -627,6 +627,7 @@ func runTextCmd(
 	}
 
 	// Copy over commands STDOUT.
+	wg.Add(1)
 	go func(client Client) {
 		defer wg.Done()
 		var err error
@@ -661,9 +662,9 @@ func runTextCmd(
 			fmt.Fprintf(os.Stderr, "%v", err)
 		}
 	}(t.client)
-	wg.Add(1)
 
 	// Copy over tasks's STDERR.
+	wg.Add(1)
 	go func(client Client) {
 		defer wg.Done()
 		var err error
@@ -698,7 +699,6 @@ func runTextCmd(
 			fmt.Fprintf(os.Stderr, "%v", err)
 		}
 	}(t.client)
-	wg.Add(1)
 
 	wg.Wait()
 
@@ -1448,6 +1448,7 @@ func runTextCmdTUI(
 	}
 
 	// Copy over commands STDOUT.
+	wg.Add(1)
 	go func(client Client) {
 		defer wg.Done()
 		var err error
@@ -1480,9 +1481,9 @@ func runTextCmdTUI(
 			fmt.Fprintf(stderr, "%v", err)
 		}
 	}(t.client)
-	wg.Add(1)
 
 	// Copy over tasks's STDERR.
+	wg.Add(1)
 	go func(client Client) {
 		defer wg.Done()
 		var err error
@@ -1515,7 +1516,6 @@ func runTextCmdTUI(
 			fmt.Fprintf(stderr, "%v", err)
 		}
 	}(t.client)
-	wg.Add(1)
 
 	wg.Wait()
 
