@@ -69,5 +69,5 @@ Next up:
 
 - [Simple examples](/examples)
 - [Recipes](/recipes)
-- [Config Reference](/config-reference)
-- [Command Reference](/command-reference)
+- [Config Reference](/config)
+- [Command Reference](/command)

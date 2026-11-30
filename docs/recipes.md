@@ -246,7 +246,7 @@ tasks:
 
 ## Change Default Behavior of `sake`
 
-`sake` comes with default definitions for `specs`, `targets` and `themes` (see [config reference](config-reference) for their default values). This means when you run `sake list servers` or `sake run <task>` without specifying any spec/target/theme on the command line or in the config, it will use the default definition for those primitives.
+`sake` comes with default definitions for `specs`, `targets` and `themes` (see [config reference](config) for their default values). This means when you run `sake list servers` or `sake run <task>` without specifying any spec/target/theme on the command line or in the config, it will use the default definition for those primitives.
 To override the default config, we can define a spec/target/theme that has the name `default`:
 
 For instance, let's target all servers by default:
@@ -299,7 +299,7 @@ You can open up your preferred editor and edit a `sake` config directly via `sak
 ## Modify Theme
 
 `sake` allows you to modify the output of tasks by creating themes for different situations. You can do so either inline when defining tasks, refer to a theme in from the global `themes` definition, or provide the `--theme` flag.
-A `theme` has two objects that alter the style of the different outputs: `text` and `table`. See the [config-reference](/config-reference) document for more details.
+A `theme` has two objects that alter the style of the different outputs: `text` and `table`. See the [config](/config) document for more details.
 
 ```yaml
 themes:
