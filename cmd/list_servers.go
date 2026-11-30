@@ -10,7 +10,7 @@ import (
 	"github.com/alajmo/sake/core/print"
 )
 
-var serverHeaders = []string{"server", "desc", "host", "bastion", "user", "port", "local", "shell", "work_dir", "tags", "identity_file"}
+var serverHeaders = []string{"server", "desc", "host", "bastion", "user", "port", "local", "shell", "local_dir", "remote_dir", "tags", "identity_file"}
 
 func listServersCmd(config *dao.Config, configErr *error, listFlags *core.ListFlags) *cobra.Command {
 	var serverFlags core.ServerFlags

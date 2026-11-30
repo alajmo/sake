@@ -11,6 +11,6 @@ func SSHToServer(server dao.Server, disableVerifyHost bool, knownHostFile string
 	return nil
 }
 
-func ExecTTY(cmd string, envs []string) error {
+func ExecTTY(cmd string, envs []string, workDir string) error {
 	return nil
 }

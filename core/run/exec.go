@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -881,93 +880,17 @@ func (run *Run) setKnownHostsFile(knownHostsFileFlag string) error {
 	return nil
 }
 
-func getWorkDir(
-	cmdLocal bool,
-	serverLocal bool,
-	cmdWD string,
-	serverWD string,
-	cmdDir string,
-	serverDir string,
-) string {
-	var cmdWDTrue bool
-	if cmdWD != "" {
-		cmdWDTrue = true
+// getWorkDir returns the directory a command runs in. Commands run on this
+// machine (local task or server, or tty) use local_dir, the task's value over
+// the server's, and default to the folder of the config defining the task.
+// Commands run on a server use remote_dir, the task's value over the server's;
+// empty means the remote user's login directory.
+func getWorkDir(runsLocally bool, cmd dao.TaskCmd, server dao.Server) string {
+	if runsLocally {
+		return dao.SelectFirstNonEmpty(cmd.LocalDir, server.ResolvedLocalDir(), cmd.RootDir)
 	}
 
-	var serverWDTrue bool
-	if serverWD != "" {
-		serverWDTrue = true
-	}
-
-	// Remote
-
-	if !cmdLocal && !serverLocal {
-		if !cmdWDTrue && !serverWDTrue {
-			return ""
-		}
-
-		if cmdWDTrue && !serverWDTrue {
-			return cmdWD
-		}
-
-		if !cmdWDTrue && serverWDTrue {
-			return serverWD
-		}
-
-		// cmdWD relative to serverWD
-		if cmdWDTrue && serverWDTrue {
-			if filepath.IsAbs(cmdWD) {
-				return cmdWD
-			}
-			return filepath.Join(serverWD, cmdWD)
-		}
-	}
-
-	// Local
-
-	// cmd context
-	if (cmdLocal && serverLocal && !cmdWDTrue && !serverWDTrue) ||
-		(cmdLocal && !serverLocal && !cmdWDTrue && !serverWDTrue) ||
-		(cmdLocal && !serverLocal && !cmdWDTrue && serverWDTrue) ||
-		(!cmdLocal && serverLocal && !cmdWDTrue && !serverWDTrue) {
-		return cmdDir
-	}
-
-	// cmdWD relative to serverWD and serverDir
-	if (cmdLocal && serverLocal && cmdWDTrue && serverWDTrue) ||
-		(!cmdLocal && serverLocal && cmdWDTrue && serverWDTrue) {
-		if filepath.IsAbs(cmdWD) {
-			return cmdWD
-		}
-
-		if filepath.IsAbs(serverWD) {
-			return filepath.Join(serverWD, cmdWD)
-		}
-
-		return filepath.Join(serverDir, serverWD, cmdWD)
-	}
-
-	// cmdWD relative to cmd context
-	if (cmdLocal && !serverLocal && cmdWDTrue && !serverWDTrue) ||
-		(cmdLocal && !serverLocal && cmdWDTrue && serverWDTrue) ||
-		(cmdLocal && serverLocal && cmdWDTrue && !serverWDTrue) ||
-		(!cmdLocal && serverLocal && cmdWDTrue && !serverWDTrue) {
-		if filepath.IsAbs(cmdWD) {
-			return cmdWD
-		}
-		return filepath.Join(cmdDir, cmdWD)
-	}
-
-	// serverWD relative to server context
-	if (!cmdLocal && serverLocal && !cmdWDTrue && serverWDTrue) ||
-		(cmdLocal && serverLocal && !cmdWDTrue && serverWDTrue) {
-		if filepath.IsAbs(serverWD) {
-			return serverWD
-		}
-		return filepath.Join(serverDir, serverWD)
-	}
-
-	return ""
+	return dao.SelectFirstNonEmpty(cmd.RemoteDir, server.RemoteDir)
 }
 
 func populateSigners(server dao.Server, signers *Signers) error {

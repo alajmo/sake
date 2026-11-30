@@ -60,7 +60,7 @@ servers:
     desc: server-1 desc
     host: sake-resolve
     tags: [remote, pi, bastion]
-    work_dir: /tmp
+    remote_dir: /tmp
 
   server-2:
     desc: server-2 desc
@@ -92,7 +92,7 @@ servers:
     identity_file: ../keys/id_ed25519_pem
     password: testing
     tags: [remote, bastion]
-    work_dir: /tmp
+    remote_dir: /tmp
     env:
       hello: world
 
@@ -104,7 +104,7 @@ servers:
     identity_file: ../keys/id_ed25519_pem
     password: testing
     tags: [remote, bastion]
-    work_dir: /tmp
+    remote_dir: /tmp
     env:
       hello: world
 
@@ -116,7 +116,7 @@ servers:
     identity_file: ../keys/id_ed25519_pem
     password: testing
     tags: [remote, bastion]
-    work_dir: /tmp
+    remote_dir: /tmp
     env:
       hello: world
 
@@ -128,7 +128,7 @@ servers:
     identity_file: ../keys/id_ed25519_pem
     password: testing
     tags: [remote, bastion]
-    work_dir: /tmp
+    remote_dir: /tmp
     env:
       hello: world
 
@@ -139,7 +139,7 @@ servers:
     identity_file: ../keys/id_ed25519_pem
     password: testing
     tags: [remote, bastion]
-    work_dir: /tmp
+    remote_dir: /tmp
 
   ip6-1:
     desc: ip6-1 desc

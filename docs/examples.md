@@ -159,7 +159,7 @@ servers:
     desc: localhost
     host: localhost
     local: true
-    work_dir: /tmp
+    local_dir: /tmp
     tags: [local]
 ```
 

@@ -6,7 +6,7 @@ servers:
     host: localhost
     local: true
     tags: [local]
-    work_dir: /opt
+    local_dir: /opt
 
   server-1:
     desc: misc server hosting

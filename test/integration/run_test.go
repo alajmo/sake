@@ -255,6 +255,38 @@ var cases = []TemplateTest{
 		TestCmd:  `export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go exec 'echo 123' -q -t reachable`,
 		WantErr:  false,
 	},
+
+	// local_dir / remote_dir
+	{
+		TestName: "Work Dir missing local",
+		TestCmd:  `export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go run work-dir-missing -q -s localhost -o table`,
+		WantErr:  true,
+	},
+	{
+		TestName: "Work Dir missing remote",
+		TestCmd:  `export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go run work-dir-missing -q -s server-1 -o table`,
+		WantErr:  true,
+	},
+	{
+		TestName: "Work Dir quoting",
+		TestCmd:  `export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go run work-dir-quoting -q -s localhost,server-1`,
+		WantErr:  false,
+	},
+	{
+		TestName: "Work Dir missing tty",
+		TestCmd:  `export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go run work-dir-missing-tty -q -s localhost -o text`,
+		WantErr:  false,
+	},
+	{
+		TestName: "Work Dir missing print stdout",
+		TestCmd:  `export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go run work-dir-missing-stdout -q -s localhost -o table`,
+		WantErr:  true,
+	},
+	{
+		TestName: "Work Dir imported",
+		TestCmd:  `export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go run work-dir-import -q -s localhost`,
+		WantErr:  false,
+	},
 }
 
 func TestRunCmd(t *testing.T) {

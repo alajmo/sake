@@ -31,7 +31,8 @@ type Server struct {
 	Tags         []string
 	Envs         []string
 	Shell        string
-	WorkDir      string
+	LocalDir     string
+	RemoteDir    string
 	IdentityFile *string
 	Password     *string
 
@@ -68,9 +69,9 @@ type ServerYAML struct {
 	Tags         []string  `yaml:"tags"`
 	Env          yaml.Node `yaml:"env"`
 	Shell        string    `yaml:"shell"`
-	WorkDir      string    `yaml:"work_dir"`
 	IdentityFile *string   `yaml:"identity_file"`
 	Password     *string   `yaml:"password"`
+	DirYAML      `yaml:",inline"`
 }
 
 func (s Server) GetValue(key string, _ int) string {
@@ -92,8 +93,10 @@ func (s Server) GetValue(key string, _ int) string {
 		return strconv.FormatBool(s.Local)
 	case "shell":
 		return s.Shell
-	case "work_dir":
-		return s.WorkDir
+	case "local_dir", "ldir":
+		return s.LocalDir
+	case "remote_dir", "rdir":
+		return s.RemoteDir
 	case "identity_file":
 		if s.IdentityFile != nil {
 			return path.Base(*s.IdentityFile)
@@ -113,6 +116,12 @@ func (s *Server) GetContext() string {
 
 func (s *Server) GetContextLine() int {
 	return s.contextLine
+}
+
+// ResolvedLocalDir returns the server's local_dir as an absolute path,
+// relative paths being resolved from the folder of the config that defines it.
+func (s *Server) ResolvedLocalDir() string {
+	return ResolveLocalDir(s.LocalDir, s.RootDir)
 }
 
 func (s *Server) GetNonDefaultEnvs() []string {
@@ -152,6 +161,12 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 		}
 
 		serverYAML.Name = c.Servers.Content[i].Value
+
+		localDir, remoteDir, dirErrs := serverYAML.ParseDirs(serverYAML.Name)
+		if len(dirErrs) > 0 {
+			serverErrors[j].Errors = append(serverErrors[j].Errors, dirErrs...)
+			continue
+		}
 
 		if serverYAML.User == "" {
 			user, err := user.Current()
@@ -315,7 +330,8 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 				Local:        serverYAML.Local,
 				Tags:         serverYAML.Tags,
 				Shell:        serverYAML.Shell,
-				WorkDir:      serverYAML.WorkDir,
+				LocalDir:     localDir,
+				RemoteDir:    remoteDir,
 				Envs:         serverEnvs,
 				Bastions:     bastions,
 				IdentityFile: identityFile,
@@ -356,7 +372,8 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 					Local:        serverYAML.Local,
 					Tags:         serverYAML.Tags,
 					Shell:        serverYAML.Shell,
-					WorkDir:      serverYAML.WorkDir,
+					LocalDir:     localDir,
+					RemoteDir:    remoteDir,
 					Envs:         serverEnvs,
 					Bastions:     bastions,
 					IdentityFile: identityFile,
@@ -403,7 +420,8 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 					Local:        serverYAML.Local,
 					Tags:         serverYAML.Tags,
 					Shell:        serverYAML.Shell,
-					WorkDir:      serverYAML.WorkDir,
+					LocalDir:     localDir,
+					RemoteDir:    remoteDir,
 					Envs:         serverEnvs,
 					Bastions:     bastions,
 					IdentityFile: identityFile,
@@ -430,7 +448,8 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 				Local:        serverYAML.Local,
 				Tags:         serverYAML.Tags,
 				Shell:        serverYAML.Shell,
-				WorkDir:      serverYAML.WorkDir,
+				LocalDir:     localDir,
+				RemoteDir:    remoteDir,
 				Envs:         serverEnvs,
 				Bastions:     bastions,
 				IdentityFile: identityFile,
@@ -975,12 +994,14 @@ func CreateInventoryServers(inputHost string, i int, server Server, userArgs []s
 		Local:        server.Local,
 		Tags:         server.Tags,
 		Shell:        server.Shell,
-		WorkDir:      server.WorkDir,
+		LocalDir:     server.LocalDir,
+		RemoteDir:    server.RemoteDir,
 		Envs:         serverEnvs,
 		IdentityFile: server.IdentityFile,
 		PubFile:      server.PubFile,
 		Password:     server.Password,
 
+		RootDir:     server.RootDir,
 		context:     server.context,
 		contextLine: server.contextLine,
 	}

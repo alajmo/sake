@@ -1,11 +1,14 @@
 package run
 
 import (
+	"errors"
 	"fmt"
 	"github.com/alajmo/sake/core/dao"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 )
@@ -45,18 +48,38 @@ func (c *LocalhostClient) Run(i int, env []string, workDir string, shell string,
 		shell = dao.DEFAULT_SHELL
 	}
 
-	var cmdString string
-	if workDir != "" {
-		cmdString = fmt.Sprintf("cd %s && %s", workDir, cmdStr)
-	} else {
-		cmdString = cmdStr
+	if err := checkDir(workDir); err != nil {
+		return err
 	}
 
+	// Hold the read lock while resolving relative paths and starting, so a tty
+	// task changing the process's directory can't affect either.
+	cwdMu.RLock()
+	defer cwdMu.RUnlock()
+
+	// The program and its arguments are resolved from cmd.Dir, so make relative
+	// paths absolute to resolve them from where sake was started.
 	args := strings.SplitN(shell, " ", 2)
 	shellProgram := args[0]
-	shellArgs := append(args[1:], cmdString)
+	if filepath.Base(shellProgram) != shellProgram {
+		shellProgram = absFromCwd(shellProgram)
+	}
+	shellArgs := args[1:]
+	for j := range shellArgs {
+		if isRelativePathArg(shellArgs[j]) {
+			shellArgs[j] = absFromCwd(shellArgs[j])
+		}
+	}
+	shellArgs = append(shellArgs, cmdStr)
 
 	cmd := exec.Command(shellProgram, shellArgs...)
+	// Set the directory on the process rather than prefixing the command with
+	// `cd`, so a missing directory fails the command and non-POSIX shells work.
+	// PWD is set so shells keep the path as written, e.g. through a symlink.
+	cmd.Dir = workDir
+	if workDir != "" {
+		userEnv = append(userEnv, "PWD="+workDir)
+	}
 	cmd.Env = append(userEnv, env...)
 	c.Sessions[i].cmd = cmd
 
@@ -130,4 +153,54 @@ func (c *LocalhostClient) GetName() string {
 
 func (c *LocalhostClient) Connected() bool {
 	return true
+}
+
+// checkDir returns an error naming dir if it isn't an existing directory.
+// Without it, a dir that's a file only fails in the child process, with an
+// error that names the shell instead (`fork/exec /bin/bash: not a directory`).
+func checkDir(dir string) error {
+	if dir == "" {
+		return nil
+	}
+
+	info, err := os.Stat(dir)
+	if err != nil {
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			err = pathErr.Err
+		}
+		return &fs.PathError{Op: "chdir", Path: dir, Err: err}
+	}
+
+	if !info.IsDir() {
+		return &fs.PathError{Op: "chdir", Path: dir, Err: errors.New("not a directory")}
+	}
+
+	return nil
+}
+
+// absFromCwd makes a relative path absolute from sake's working directory.
+func absFromCwd(path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return path
+}
+
+// isRelativePathArg reports whether a shell argument is an explicitly
+// relative path (`./x` or `../x`, or with `\` on Windows).
+func isRelativePathArg(arg string) bool {
+	prefixes := []string{"./", "../"}
+	if filepath.Separator != '/' {
+		prefixes = append(prefixes, `.`+string(filepath.Separator), `..`+string(filepath.Separator))
+	}
+	for _, prefix := range prefixes {
+		if strings.HasPrefix(arg, prefix) {
+			return true
+		}
+	}
+	return false
 }

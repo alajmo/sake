@@ -6,13 +6,14 @@ servers:
     host: localhost
     local: true
     tags: [local]
-    work_dir: /tmp
+    ldir: /tmp
+    rdir: /tmp
 
   server-1:
     desc: hosts mealie, node-red
     host: server-1.lan
     tags: [remote, pi]
-    work_dir: /home
+    remote_dir: /home
 
   pihole:
     desc: runs pihole
@@ -22,12 +23,13 @@ servers:
 tasks:
   work-ref:
     name: ref
-    work_dir: "/usr" # 3
+    ldir: "/usr" # 3
+    rdir: "/usr" # 3
     cmd: pwd
 
   work-nested:
     name: nested
-    # work_dir: "/sys"
+    # rdir: "/sys"
     tasks:
       - task: work-ref
 
@@ -36,20 +38,23 @@ tasks:
       output: table
     target:
       all: true
-    work_dir: "/home" # 2
+    ldir: "/home" # 2
+    rdir: "/home" # 2
     tasks:
       - task: work-ref
 
       - task: work-ref
         name: Override inline ref
-        work_dir: /opt
+        ldir: /opt
+        rdir: /opt
 
       - cmd: pwd
         name: Inline
 
       - cmd: pwd
         name: Override inline
-        work_dir: "/" # 1
+        ldir: "/" # 1
+        rdir: "/" # 1
 
   work-dir-2:
     spec:
@@ -61,14 +66,16 @@ tasks:
 
       - task: work-ref
         name: Override inline ref
-        work_dir: /opt
+        ldir: /opt
+        rdir: /opt
 
       - cmd: pwd
         name: Inline
 
       - cmd: pwd
         name: Override inline
-        work_dir: "/" # 1
+        ldir: "/" # 1
+        rdir: "/" # 1
 
   work-dir-3:
     spec:
@@ -79,4 +86,5 @@ tasks:
       - task: work-nested
 
       - task: work-nested
-        work_dir: /etc
+        ldir: /etc
+        rdir: /etc

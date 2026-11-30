@@ -193,16 +193,17 @@ func (c *ConfigYAML) parseConfig() (Config, error) {
 
 		if cr.Tasks[i].Cmd != "" {
 			taskCmd := TaskCmd{
-				ID:      cr.Tasks[i].ID,
-				Name:    cr.Tasks[i].Name,
-				Desc:    cr.Tasks[i].Desc,
-				RootDir: filepath.Dir(cr.Tasks[i].context),
-				WorkDir: cr.Tasks[i].WorkDir,
-				Cmd:     cr.Tasks[i].Cmd,
-				Local:   cr.Tasks[i].Local,
-				Shell:   cr.Tasks[i].Shell,
-				TTY:     cr.Tasks[i].TTY,
-				Envs:    cr.Tasks[i].Envs,
+				ID:        cr.Tasks[i].ID,
+				Name:      cr.Tasks[i].Name,
+				Desc:      cr.Tasks[i].Desc,
+				RootDir:   filepath.Dir(cr.Tasks[i].context),
+				LocalDir:  cr.Tasks[i].ResolvedLocalDir(),
+				RemoteDir: cr.Tasks[i].RemoteDir,
+				Cmd:       cr.Tasks[i].Cmd,
+				Local:     cr.Tasks[i].Local,
+				Shell:     cr.Tasks[i].Shell,
+				TTY:       cr.Tasks[i].TTY,
+				Envs:      cr.Tasks[i].Envs,
 			}
 			cr.Tasks[i].Tasks = append(cr.Tasks[i].Tasks, taskCmd)
 		} else {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/alajmo/sake/core/dao"
@@ -52,23 +53,52 @@ func SSHToServer(server dao.Server, disableVerifyHost bool, knownHostFile string
 	return nil
 }
 
-func ExecTTY(cmd string, envs []string) error {
+// ExecTTY replaces the current process with `cmd`, run in workDir (if set).
+// It only returns if the command couldn't be started, and then leaves the
+// working directory of sake unchanged.
+func ExecTTY(cmd string, envs []string, workDir string) error {
 	shell := "bash"
 	foundShell, found := os.LookupEnv("SHELL")
 	if found {
 		shell = foundShell
 	}
 
+	if err := checkDir(workDir); err != nil {
+		return err
+	}
+
+	// Changing directory affects the whole process, so block local commands
+	// from starting (they take the read lock) until Exec has replaced it.
+	cwdMu.Lock()
+	defer cwdMu.Unlock() // Only runs if Exec fails
+
+	// Resolve the shell before changing directory, so a relative $SHELL
+	// resolves from where sake was started.
 	execBin, err := exec.LookPath(shell)
 	if err != nil {
 		return err
 	}
+	execBin = absFromCwd(execBin)
 
-	userEnv := append(os.Environ(), envs...)
-	err = unix.Exec(execBin, []string{shell, "-c", cmd}, userEnv)
-	if err != nil {
-		return err
+	userEnv := os.Environ()
+	if workDir != "" {
+		prevDir, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		if err := os.Chdir(workDir); err != nil {
+			return err
+		}
+		defer func() { _ = os.Chdir(prevDir) }() // Only runs if Exec fails
+
+		// Keep the path as written, e.g. through a symlink. Exec doesn't
+		// dedupe env, so drop the inherited PWD first.
+		userEnv = slices.DeleteFunc(userEnv, func(e string) bool {
+			return strings.HasPrefix(e, "PWD=")
+		})
+		userEnv = append(userEnv, "PWD="+workDir)
 	}
+	userEnv = append(userEnv, envs...)
 
-	return nil
+	return unix.Exec(execBin, []string{shell, "-c", cmd}, userEnv)
 }

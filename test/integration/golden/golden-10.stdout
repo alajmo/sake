@@ -11,7 +11,7 @@ user: test
 host: localhost
 port: 22
 local: true
-work_dir: /tmp
+local_dir: /tmp
 tags: local, reachable
 
 --
@@ -103,7 +103,7 @@ desc: server-1
 user: test
 host: 172.24.2.2
 port: 22
-work_dir: /home/test
+remote_dir: /home/test
 tags: remote, prod, reachable
 env: 
     host: 172.24.2.2
@@ -188,7 +188,7 @@ user: test
 host: 172.24.2.10
 port: 22
 bastion: test@172.24.2.98:22
-work_dir: /tmp
+remote_dir: /tmp
 tags: remote, bastion
 
 --
@@ -201,6 +201,6 @@ port: 22
 bastions: 
     - test@172.24.2.98:22
     - test@172.24.2.99:22
-work_dir: /tmp
+remote_dir: /tmp
 tags: remote, bastion
 

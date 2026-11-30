@@ -21,7 +21,7 @@ tasks:
     cmd: echo "Hello World"
 
   pwd:
-    work_dir: ../../../
+    local_dir: ../../../
     cmd: pwd
 
   script:

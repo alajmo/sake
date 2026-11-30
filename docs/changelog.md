@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.16.0
+
+### Breaking
+
+- Replace `work_dir` with `local_dir` (alias `ldir`) and `remote_dir` (alias `rdir`), using `work_dir` now gives an error. Commands run on your machine use `local_dir`, commands run on servers use `remote_dir`, and the most specific value wins: a task's directory is no longer joined onto the server's. See [Working Directory](work-dir)
+- `tty: true` tasks now run in their `local_dir`, which defaults to the folder of the config that defines the task, instead of the directory `sake` was started from
+- A relative `local_dir` set in an imported config is resolved from that config's folder, instead of the folder of the config whose task references it
+- Directories are used as written, environment variables like `$HOME` are no longer expanded (use `~`)
+
+### Fixes
+
+- Fail the command when its directory doesn't exist, instead of running it in another directory
+- Fix directories with spaces
+- Fix remote commands containing single quotes
+- Show the error in text output when a local command fails to start, also with `print: stdout`
+- Remove the blank line before the error in table output when a failed command printed nothing
+
 ## 0.15.1
 
 ### Fixes

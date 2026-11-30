@@ -2,6 +2,7 @@ package run
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -105,6 +106,9 @@ func (run *Run) Table(dryRun bool) (dao.TableOutput, dao.ReportData, error) {
 			return data, reportData, &core.ExecError{Err: err, ExitCode: err.ExitStatus()}
 		case *exec.ExitError:
 			return data, reportData, &core.ExecError{Err: err, ExitCode: err.ExitCode()}
+		case *StartError:
+			// The error is already shown in the output
+			return data, reportData, &core.ExecError{Err: err, ExitCode: 1}
 		default:
 			return data, reportData, err
 		}
@@ -485,7 +489,7 @@ func (run *Run) tableWork(
 
 	shell := dao.SelectFirstNonEmpty((*r.Cmd).Shell, r.Task.Shell, r.Server.Shell, run.Config.Shell)
 	shell = core.FormatShell(shell)
-	workDir := getWorkDir((*r.Cmd).Local, (*r.Server).Local, (*r.Cmd).WorkDir, (*r.Server).WorkDir, (*r.Cmd).RootDir, (*r.Server).RootDir)
+	workDir := getWorkDir(r.Cmd.Local || r.Server.Local || r.Cmd.TTY, *r.Cmd, *r.Server)
 	t := TaskContext{
 		rIndex:  r.i,
 		cIndex:  r.j + 1, // first index (0) is server name
@@ -508,6 +512,8 @@ func (run *Run) tableWork(
 		errCode = err.ExitStatus()
 	case *exec.ExitError:
 		errCode = err.ExitCode()
+	case *StartError:
+		errCode = 1
 	}
 
 	// TODO: Are mutex needed, perhaps if we're writing to the same buffer
@@ -515,13 +521,17 @@ func (run *Run) tableWork(
 	// out, err := io.ReadAll(client.Stderr())
 	// dataMutex.Unlock()
 	if err != nil {
-		switch r.Task.Spec.Print {
-		case "stdout":
+		var startErr *StartError
+		switch {
+		case r.Task.Spec.Print == "stdout" && !errors.As(err, &startErr):
 			data.Rows[t.rIndex].Columns[t.cIndex] = stdout
-		case "stderr":
-			data.Rows[t.rIndex].Columns[t.cIndex] = fmt.Sprintf("%s\n%s", stderr, err.Error())
+		case r.Task.Spec.Print == "stdout":
+			// Always show why a command didn't start, as it has no other output
+			data.Rows[t.rIndex].Columns[t.cIndex] = withErr(stdout, err)
+		case r.Task.Spec.Print == "stderr":
+			data.Rows[t.rIndex].Columns[t.cIndex] = withErr(stderr, err)
 		default:
-			data.Rows[t.rIndex].Columns[t.cIndex] = fmt.Sprintf("%s\n%s", out, err.Error())
+			data.Rows[t.rIndex].Columns[t.cIndex] = withErr(out, err)
 		}
 	} else {
 		switch r.Task.Spec.Print {
@@ -580,12 +590,16 @@ func runTableCmd(i int, t TaskContext, wg *sync.WaitGroup) (string, string, stri
 	}
 
 	if t.tty {
-		return buf.String(), bufOut.String(), bufErr.String(), ExecTTY(t.cmd, t.env)
+		// ExecTTY only returns if the command didn't start
+		if err := ExecTTY(t.cmd, t.env, t.workDir); err != nil {
+			return buf.String(), bufOut.String(), bufErr.String(), &StartError{Err: err}
+		}
+		return buf.String(), bufOut.String(), bufErr.String(), nil
 	}
 
 	err := t.client.Run(i, t.env, t.workDir, t.shell, t.cmd)
 	if err != nil {
-		return buf.String(), bufOut.String(), bufErr.String(), err
+		return buf.String(), bufOut.String(), bufErr.String(), &StartError{Err: err}
 	}
 
 	// Copy over commands STDOUT.
@@ -641,4 +655,13 @@ func getServerTitle(client Client, i int, ts dao.Table) (string, error) {
 	}
 
 	return prefix, nil
+}
+
+// withErr returns a table cell with the command's output followed by err, or
+// just err when there's no output.
+func withErr(output string, err error) string {
+	if output == "" {
+		return err.Error()
+	}
+	return fmt.Sprintf("%s\n%s", output, err.Error())
 }

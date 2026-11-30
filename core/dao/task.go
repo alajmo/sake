@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -21,7 +22,8 @@ type TaskCmd struct {
 	ID           string
 	Name         string
 	Desc         string
-	WorkDir      string
+	LocalDir     string // Absolute path
+	RemoteDir    string
 	Shell        string
 	RootDir      string
 	Register     string
@@ -37,7 +39,8 @@ type TaskRef struct {
 	Name         string
 	Desc         string
 	Cmd          string
-	WorkDir      string
+	LocalDir     string // Absolute path
+	RemoteDir    string
 	Shell        string
 	Register     string
 	Task         string
@@ -48,20 +51,21 @@ type TaskRef struct {
 }
 
 type Task struct {
-	ID      string
-	Name    string
-	Desc    string
-	TTY     bool
-	Local   bool
-	Attach  bool
-	WorkDir string
-	Shell   string
-	Envs    []string
-	Cmd     string
-	Tasks   []TaskCmd
-	Spec    Spec
-	Target  Target
-	Theme   Theme
+	ID        string
+	Name      string
+	Desc      string
+	TTY       bool
+	Local     bool
+	Attach    bool
+	LocalDir  string
+	RemoteDir string
+	Shell     string
+	Envs      []string
+	Cmd       string
+	Tasks     []TaskCmd
+	Spec      Spec
+	Target    Target
+	Theme     Theme
 
 	TaskRefs  []TaskRef
 	SpecRef   string
@@ -79,7 +83,6 @@ type TaskYAML struct {
 	Local   bool          `yaml:"local"`
 	TTY     bool          `yaml:"tty"`
 	Attach  bool          `yaml:"attach"`
-	WorkDir string        `yaml:"work_dir"`
 	Shell   string        `yaml:"shell"`
 	Cmd     string        `yaml:"cmd"`
 	Task    string        `yaml:"task"`
@@ -88,13 +91,13 @@ type TaskYAML struct {
 	Spec    yaml.Node     `yaml:"spec"`
 	Target  yaml.Node     `yaml:"target"`
 	Theme   yaml.Node     `yaml:"theme"`
+	DirYAML `yaml:",inline"`
 }
 
 // Unmarshaled from YAML
 type TaskRefYAML struct {
 	Name         string    `yaml:"name"`
 	Desc         string    `yaml:"desc"`
-	WorkDir      string    `yaml:"work_dir"`
 	Shell        string    `yaml:"shell"`
 	Cmd          string    `yaml:"cmd"`
 	Task         string    `yaml:"task"`
@@ -103,6 +106,7 @@ type TaskRefYAML struct {
 	IgnoreErrors *bool     `yaml:"ignore_errors"`
 	TTY          *bool     `yaml:"tty"`
 	Env          yaml.Node `yaml:"env"`
+	DirYAML      `yaml:",inline"`
 }
 
 func (t Task) GetValue(key string, _ int) string {
@@ -118,8 +122,10 @@ func (t Task) GetValue(key string, _ int) string {
 		return strconv.FormatBool(t.TTY)
 	case "attach":
 		return strconv.FormatBool(t.Attach)
-	case "work_dir":
-		return t.WorkDir
+	case "local_dir", "ldir":
+		return t.LocalDir
+	case "remote_dir", "rdir":
+		return t.RemoteDir
 	case "shell":
 		return t.Shell
 	case "spec":
@@ -139,6 +145,12 @@ func (t *Task) GetContext() string {
 
 func (t *Task) GetContextLine() int {
 	return t.contextLine
+}
+
+// ResolvedLocalDir returns the task's local_dir as an absolute path, relative
+// paths being resolved from the folder of the config that defines the task.
+func (t *Task) ResolvedLocalDir() string {
+	return ResolveLocalDir(t.LocalDir, filepath.Dir(t.context))
 }
 
 // ParseTasksYAML parses the task dictionary and returns it as a list.
@@ -208,6 +220,12 @@ func (c *ConfigYAML) ParseTasksYAML() ([]Task, []ResourceErrors[Task]) {
 			}
 		}
 
+		localDir, remoteDir, dirErrs := taskYAML.ParseDirs(c.Tasks.Content[i].Value)
+		if len(dirErrs) > 0 {
+			taskErrors[j].Errors = append(taskErrors[j].Errors, dirErrs...)
+			continue
+		}
+
 		if taskYAML.Name != "" {
 			task.Name = taskYAML.Name
 		} else {
@@ -216,7 +234,8 @@ func (c *ConfigYAML) ParseTasksYAML() ([]Task, []ResourceErrors[Task]) {
 		task.Desc = taskYAML.Desc
 		task.TTY = taskYAML.TTY
 		task.Local = taskYAML.Local
-		task.WorkDir = taskYAML.WorkDir
+		task.LocalDir = localDir
+		task.RemoteDir = remoteDir
 		task.Shell = taskYAML.Shell
 		task.Attach = taskYAML.Attach
 
@@ -288,10 +307,17 @@ func (c *ConfigYAML) ParseTasksYAML() ([]Task, []ResourceErrors[Task]) {
 		} else if len(taskYAML.Tasks) > 0 {
 			// Tasks References
 			for k := range taskYAML.Tasks {
+				refLocalDir, refRemoteDir, dirErrs := taskYAML.Tasks[k].ParseDirs(c.Tasks.Content[i].Value)
+				if len(dirErrs) > 0 {
+					taskErrors[j].Errors = append(taskErrors[j].Errors, dirErrs...)
+					continue
+				}
+
 				tr := TaskRef{
 					Name:         taskYAML.Tasks[k].Name,
 					Desc:         taskYAML.Tasks[k].Desc,
-					WorkDir:      taskYAML.Tasks[k].WorkDir,
+					LocalDir:     ResolveLocalDir(refLocalDir, filepath.Dir(c.Path)),
+					RemoteDir:    refRemoteDir,
 					Shell:        taskYAML.Tasks[k].Shell,
 					Local:        taskYAML.Tasks[k].Local,
 					TTY:          taskYAML.Tasks[k].TTY,

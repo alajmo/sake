@@ -1,0 +1,18 @@
+Index: 44
+Name: Work Dir missing remote
+Cmd: export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go run work-dir-missing -q -s server-1 -o table
+WantErr: true
+
+---
+
+TASKS 
+
+ host       | work-dir-missing                                             
+------------+--------------------------------------------------------------
+ 172.24.2.2 | bash: line 1: cd: /does-not-exist: No such file or directory 
+            |                                                              
+            | Process exited with status 1                                 
+                                                                     
+ 172.24.2.2      ok=0  unreachable=0  ignored=0  failed=1  skipped=0 
+
+exit status 1

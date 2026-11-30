@@ -1,5 +1,6 @@
 import:
   - ./tasks.yaml
+  - ./work-dir/tasks.yaml
 
 servers:
   localhost:
@@ -7,7 +8,7 @@ servers:
     host: localhost
     user: test
     local: true
-    work_dir: /tmp
+    local_dir: /tmp
     tags: [local, reachable]
 
   unreachable:
@@ -50,7 +51,7 @@ servers:
     desc: server-1
     host: 172.24.2.2
     user: test
-    work_dir: /home/test
+    remote_dir: /home/test
     identity_file: keys/id_ed25519_pem
     password: testing
     tags: [remote, prod, reachable]
@@ -123,7 +124,7 @@ servers:
     identity_file: keys/id_rsa_rfc
     password: testing
     tags: [remote, bastion]
-    work_dir: /tmp
+    rdir: /tmp
 
   server-11:
     desc: server-11 desc
@@ -132,4 +133,4 @@ servers:
     identity_file: keys/id_rsa_rfc
     password: testing
     tags: [remote, bastion]
-    work_dir: /tmp
+    rdir: /tmp

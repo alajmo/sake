@@ -7,7 +7,7 @@
 - [ ] Silent output from task via `silent: true` (and flag)
 - [ ] ExecTTY should be config shell
 - [ ] Add flag `default_timeout_s`
-- [ ] Use `chdir` for tasks, `work_dir` for servers
+- [x] Replace `work_dir` with `local_dir` and `remote_dir`
 - [ ] Move limit/limitp to spec, or move order to target
 - [ ] Figure out changed/skipped/when
 - [ ] Conditional tasks (success, error, skip)

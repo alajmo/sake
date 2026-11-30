@@ -8,7 +8,7 @@ import (
 	"github.com/alajmo/sake/core/print"
 )
 
-var taskHeaders = []string{"task", "desc", "local", "tty", "attach", "work_dir", "shell", "spec", "target", "theme"}
+var taskHeaders = []string{"task", "desc", "local", "tty", "attach", "local_dir", "remote_dir", "shell", "spec", "target", "theme"}
 
 func listTasksCmd(config *dao.Config, configErr *error, listFlags *core.ListFlags) *cobra.Command {
 	var taskFlags core.TaskFlags

@@ -1,0 +1,15 @@
+Index: 48
+Name: Work Dir imported
+Cmd: export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go run work-dir-import -q -s localhost
+WantErr: false
+
+---
+
+TASKS 
+
+ host      | referenced task | list entry 
+-----------+-----------------+------------
+ localhost | work-dir        | work-dir   
+                                                                    
+ localhost      ok=2  unreachable=0  ignored=0  failed=0  skipped=0 
+
