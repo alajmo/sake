@@ -107,7 +107,8 @@ func (run *Run) Table(dryRun bool) (dao.TableOutput, dao.ReportData, error) {
 		case *exec.ExitError:
 			return data, reportData, &core.ExecError{Err: err, ExitCode: err.ExitCode()}
 		case *StartError:
-			// The error is already shown in the output
+			// The error is already shown in the table, or for `output: none`
+			// printed after the report (see addStartError)
 			return data, reportData, &core.ExecError{Err: err, ExitCode: 1}
 		default:
 			return data, reportData, err
@@ -505,6 +506,13 @@ func (run *Run) tableWork(
 	start := time.Now()
 	out, stdout, stderr, err := runTableCmd(si, t, &wg)
 	reportData.Tasks[r.i].Rows[r.j].Duration = time.Since(start)
+
+	// With no table printed, record every start failure, also ones that are
+	// ignored or allowed by max_fail_percentage
+	var startErr *StartError
+	if r.Task.Spec.Output == "none" && errors.As(err, &startErr) {
+		run.addStartError(r.i, r.j, r.Server.Name, r.Cmd.Name, err)
+	}
 
 	var errCode int
 	switch err := err.(type) {

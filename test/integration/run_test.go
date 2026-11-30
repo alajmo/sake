@@ -287,6 +287,11 @@ var cases = []TemplateTest{
 		TestCmd:  `export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go run work-dir-import -q -s localhost`,
 		WantErr:  false,
 	},
+	{
+		TestName: "Work Dir missing output none",
+		TestCmd:  `export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go run work-dir-missing -q -s localhost -o none`,
+		WantErr:  true,
+	},
 }
 
 func TestRunCmd(t *testing.T) {

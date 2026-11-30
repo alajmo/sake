@@ -53,6 +53,16 @@ func SSHToServer(server dao.Server, disableVerifyHost bool, knownHostFile string
 	return nil
 }
 
+// relativePathPrefixes mark a shell argument as an explicitly relative path.
+var relativePathPrefixes = []string{"./", "../"}
+
+// checkDirAccess returns an error if dir can't be entered. It checks with the
+// effective user and group (AT_EACCESS), like the child's chdir, so it agrees
+// with the real chdir under a setuid wrapper.
+func checkDirAccess(dir string) error {
+	return unix.Faccessat(unix.AT_FDCWD, dir, unix.X_OK, unix.AT_EACCESS)
+}
+
 // ExecTTY replaces the current process with `cmd`, run in workDir (if set).
 // It only returns if the command couldn't be started, and then leaves the
 // working directory of sake unchanged.

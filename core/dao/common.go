@@ -183,7 +183,15 @@ func (d DirYAML) ParseDirs(name string) (string, string, []error) {
 		errs = append(errs, &core.DirAliasMultipleDef{Name: name, Key: "remote_dir", Alias: "rdir"})
 	}
 
-	return SelectFirstNonEmpty(localDir, lDir), SelectFirstNonEmpty(remoteDir, rDir), errs
+	local := SelectFirstNonEmpty(localDir, lDir)
+
+	// On Windows `D:build` is relative to the current directory of drive D:,
+	// which sake can't know, so require `D:\build`
+	if filepath.VolumeName(local) != "" && !filepath.IsAbs(local) {
+		errs = append(errs, &core.DirDriveRelative{Name: name, Value: local, Volume: filepath.VolumeName(local)})
+	}
+
+	return local, SelectFirstNonEmpty(remoteDir, rDir), errs
 }
 
 // dirValue returns the value of the dir key `key`. A bare `~` decodes as null,
@@ -232,7 +240,8 @@ func ResolveLocalDir(dir string, baseDir string) string {
 		return ""
 	}
 
-	if dir == "~" || strings.HasPrefix(dir, "~/") {
+	// `~/x`, or `~\x` on Windows
+	if dir == "~" || strings.HasPrefix(dir, "~/") || strings.HasPrefix(dir, "~"+string(filepath.Separator)) {
 		home, ok := homeDir()
 		if !ok {
 			// Keep the `~` so the path stays absolute and the `chdir` error
@@ -244,6 +253,12 @@ func ResolveLocalDir(dir string, baseDir string) string {
 
 	if filepath.IsAbs(dir) {
 		return filepath.Clean(dir)
+	}
+
+	// On Windows `/opt` has no drive, so it isn't absolute, but it's still
+	// rooted: use the drive of the config file
+	if filepath.VolumeName(dir) == "" && os.IsPathSeparator(dir[0]) {
+		return filepath.Join(filepath.VolumeName(baseDir), dir)
 	}
 
 	return filepath.Join(baseDir, dir)

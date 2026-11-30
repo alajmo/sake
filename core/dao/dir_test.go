@@ -38,6 +38,7 @@ func TestParseDirs(t *testing.T) {
 		{"number", "rdir: 2024", "", "2024"},
 		{"yaml alias", "desc: &app /opt/app\nrdir: *app", "", "/opt/app"},
 		{"explicitly tagged null", "rdir: !!null ~", "", ""},
+		{"merge key overridden with same spelling", "<<: {rdir: /opt/app}\nrdir: /srv", "", "/srv"},
 	}
 
 	for _, tt := range tests {
@@ -71,6 +72,7 @@ func TestParseDirsErrors(t *testing.T) {
 		{"ldir and local_dir as bare tilde", "ldir: ~\nlocal_dir: /opt", &aliasMultipleDef},
 		{"empty local_dir and ldir", "local_dir: \"\"\nldir: /opt", &aliasMultipleDef},
 		{"null rdir and remote_dir", "rdir:\nremote_dir: /opt", &aliasMultipleDef},
+		{"alias from merge key", "<<: {rdir: /opt/app}\nremote_dir: /srv", &aliasMultipleDef},
 		{"list", "rdir: [a, b]", &dirNotString},
 		{"map", "local_dir: {a: b}", &dirNotString},
 	}

@@ -176,6 +176,12 @@ func checkDir(dir string) error {
 		return &fs.PathError{Op: "chdir", Path: dir, Err: errors.New("not a directory")}
 	}
 
+	// Also needs search permission, or the error would name the shell
+	// (`fork/exec /bin/bash: permission denied`)
+	if err := checkDirAccess(dir); err != nil {
+		return &fs.PathError{Op: "chdir", Path: dir, Err: err}
+	}
+
 	return nil
 }
 
@@ -191,13 +197,9 @@ func absFromCwd(path string) string {
 }
 
 // isRelativePathArg reports whether a shell argument is an explicitly
-// relative path (`./x` or `../x`, or with `\` on Windows).
+// relative path, like `./x` or `../x` (see relativePathPrefixes).
 func isRelativePathArg(arg string) bool {
-	prefixes := []string{"./", "../"}
-	if filepath.Separator != '/' {
-		prefixes = append(prefixes, `.`+string(filepath.Separator), `..`+string(filepath.Separator))
-	}
-	for _, prefix := range prefixes {
+	for _, prefix := range relativePathPrefixes {
 		if strings.HasPrefix(arg, prefix) {
 			return true
 		}

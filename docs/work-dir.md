@@ -98,6 +98,8 @@ $ sake run work-dir --output table
 
 ## Notes
 
+- Use either the full name or the alias in one place, not both: `remote_dir` and `rdir` together is an error. This also applies to values merged in with a YAML merge key (`<<: *defaults`), so override a merged value with the same spelling.
 - If the directory doesn't exist, the command fails and isn't run.
 - Paths are used as written: environment variables like `$HOME` are not expanded, use `~` instead.
+- On Windows a `local_dir` with a drive must be absolute (`D:\build`). `D:build` is relative to the current directory of drive `D:` and gives an error.
 - `work_dir` was removed in v0.16.0, and using it gives an error.
