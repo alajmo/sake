@@ -1,0 +1,19 @@
+Index: 45
+Name: Work Dir quoting
+Cmd: export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go run work-dir-quoting -q -s localhost,server-1
+WantErr: false
+
+---
+
+TASKS 
+
+ host       | mkdir | spaces        | home | home quoted | home check | quotes     | cleanup 
+------------+-------+---------------+------+-------------+------------+------------+---------
+ localhost  | ok    | /tmp/sake dir | test | test        | home       | a   b it's | ok      
+ 172.24.2.2 | ok    | /tmp/sake dir | test | test        | home       | a   b it's | ok      
+                                                                      
+ localhost       ok=7   unreachable=0  ignored=0  failed=0  skipped=0 
+ 172.24.2.2      ok=7   unreachable=0  ignored=0  failed=0  skipped=0 
+----------------------------------------------------------------------
+ Total           ok=14  unreachable=0  ignored=0  failed=0  skipped=0 
+

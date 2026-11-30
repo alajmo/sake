@@ -1,0 +1,13 @@
+# Imported from ../servers.yaml. Lives in its own folder so a relative
+# local_dir resolved from this file prints `work-dir`, and one wrongly
+# resolved from the root config prints `test`.
+tasks:
+  work-dir-import-ref:
+    ldir: .
+    cmd: basename "$PWD"
+
+  work-dir-import-list:
+    tasks:
+      - name: list entry
+        ldir: .
+        cmd: basename "$PWD"

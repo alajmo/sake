@@ -2,11 +2,12 @@ package run
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +28,42 @@ type Run struct {
 	UnreachableServers []dao.Server
 	Task               *dao.Task
 	Config             dao.Config
+
+	// Commands that failed to start when no table is printed (output: none),
+	// shown after the report so the error isn't lost
+	startErrors   []startError
+	startErrorsMu sync.Mutex
+}
+
+type startError struct {
+	serverIndex int
+	cmdIndex    int
+	msg         string
+}
+
+// addStartError records that command cmdIndex failed to start on server
+// serverIndex.
+func (run *Run) addStartError(serverIndex int, cmdIndex int, server string, cmd string, err error) {
+	run.startErrorsMu.Lock()
+	defer run.startErrorsMu.Unlock()
+	run.startErrors = append(run.startErrors, startError{
+		serverIndex: serverIndex,
+		cmdIndex:    cmdIndex,
+		msg:         fmt.Sprintf("%s | %s: %v", server, cmd, err),
+	})
+}
+
+// printStartErrors prints the commands that failed to start, in server and
+// command order, see addStartError.
+func (run *Run) printStartErrors() {
+	run.startErrorsMu.Lock()
+	defer run.startErrorsMu.Unlock()
+	slices.SortFunc(run.startErrors, func(a, b startError) int {
+		return cmp.Or(cmp.Compare(a.serverIndex, b.serverIndex), cmp.Compare(a.cmdIndex, b.cmdIndex))
+	})
+	for _, e := range run.startErrors {
+		fmt.Fprintf(os.Stderr, "%s: %s\n", text.FgRed.Sprintf("error"), e.msg)
+	}
 }
 
 type TaskContext struct {
@@ -210,6 +247,8 @@ func (run *Run) RunTask(
 		if err != nil {
 			return err
 		}
+
+		run.printStartErrors()
 
 		if derr != nil {
 			return derr
@@ -881,93 +920,17 @@ func (run *Run) setKnownHostsFile(knownHostsFileFlag string) error {
 	return nil
 }
 
-func getWorkDir(
-	cmdLocal bool,
-	serverLocal bool,
-	cmdWD string,
-	serverWD string,
-	cmdDir string,
-	serverDir string,
-) string {
-	var cmdWDTrue bool
-	if cmdWD != "" {
-		cmdWDTrue = true
+// getWorkDir returns the directory a command runs in. Commands run on this
+// machine (local task or server, or tty) use local_dir, the task's value over
+// the server's, and default to the folder of the config defining the task.
+// Commands run on a server use remote_dir, the task's value over the server's;
+// empty means the remote user's login directory.
+func getWorkDir(runsLocally bool, cmd dao.TaskCmd, server dao.Server) string {
+	if runsLocally {
+		return dao.SelectFirstNonEmpty(cmd.LocalDir, server.ResolvedLocalDir(), cmd.RootDir)
 	}
 
-	var serverWDTrue bool
-	if serverWD != "" {
-		serverWDTrue = true
-	}
-
-	// Remote
-
-	if !cmdLocal && !serverLocal {
-		if !cmdWDTrue && !serverWDTrue {
-			return ""
-		}
-
-		if cmdWDTrue && !serverWDTrue {
-			return cmdWD
-		}
-
-		if !cmdWDTrue && serverWDTrue {
-			return serverWD
-		}
-
-		// cmdWD relative to serverWD
-		if cmdWDTrue && serverWDTrue {
-			if filepath.IsAbs(cmdWD) {
-				return cmdWD
-			}
-			return filepath.Join(serverWD, cmdWD)
-		}
-	}
-
-	// Local
-
-	// cmd context
-	if (cmdLocal && serverLocal && !cmdWDTrue && !serverWDTrue) ||
-		(cmdLocal && !serverLocal && !cmdWDTrue && !serverWDTrue) ||
-		(cmdLocal && !serverLocal && !cmdWDTrue && serverWDTrue) ||
-		(!cmdLocal && serverLocal && !cmdWDTrue && !serverWDTrue) {
-		return cmdDir
-	}
-
-	// cmdWD relative to serverWD and serverDir
-	if (cmdLocal && serverLocal && cmdWDTrue && serverWDTrue) ||
-		(!cmdLocal && serverLocal && cmdWDTrue && serverWDTrue) {
-		if filepath.IsAbs(cmdWD) {
-			return cmdWD
-		}
-
-		if filepath.IsAbs(serverWD) {
-			return filepath.Join(serverWD, cmdWD)
-		}
-
-		return filepath.Join(serverDir, serverWD, cmdWD)
-	}
-
-	// cmdWD relative to cmd context
-	if (cmdLocal && !serverLocal && cmdWDTrue && !serverWDTrue) ||
-		(cmdLocal && !serverLocal && cmdWDTrue && serverWDTrue) ||
-		(cmdLocal && serverLocal && cmdWDTrue && !serverWDTrue) ||
-		(!cmdLocal && serverLocal && cmdWDTrue && !serverWDTrue) {
-		if filepath.IsAbs(cmdWD) {
-			return cmdWD
-		}
-		return filepath.Join(cmdDir, cmdWD)
-	}
-
-	// serverWD relative to server context
-	if (!cmdLocal && serverLocal && !cmdWDTrue && serverWDTrue) ||
-		(cmdLocal && serverLocal && !cmdWDTrue && serverWDTrue) {
-		if filepath.IsAbs(serverWD) {
-			return serverWD
-		}
-		return filepath.Join(serverDir, serverWD)
-	}
-
-	return ""
+	return dao.SelectFirstNonEmpty(cmd.RemoteDir, server.RemoteDir)
 }
 
 func populateSigners(server dao.Server, signers *Signers) error {

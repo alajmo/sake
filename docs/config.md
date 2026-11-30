@@ -76,8 +76,13 @@ servers:
    # Run on localhost [optional]
    local: false
 
-   # Set default working directory for task execution [optional]
-   work_dir: ""
+   # Directory for commands run on your machine (local server, local or tty task).
+   # A relative path is resolved from the folder of this config file [optional], alias `ldir`
+   local_dir: ""
+
+   # Directory for commands run on the server.
+   # A relative path is resolved from the remote user's home directory [optional], alias `rdir`
+   remote_dir: ""
 
    # Set identity file. By default it will attempt to establish a connection using a SSH auth agent [optional]
    # sake respects users ssh config, so you can set auth credentials in the users ssh config
@@ -368,8 +373,14 @@ tasks:
    # Run on localhost [optional]
    local: false
 
-   # Set default working directory for task [optional]
-   work_dir: ""
+   # Directory for commands run on your machine (local server, local or tty task),
+   # overrides the server's local_dir. A relative path is resolved from the folder
+   # of this config file [optional], alias `ldir`
+   local_dir: ""
+
+   # Directory for commands run on the server, overrides the server's remote_dir.
+   # A relative path is resolved from the remote user's home directory [optional], alias `rdir`
+   remote_dir: ""
 
    # Shell used for commands [optional]
    shell: bash
@@ -384,7 +395,7 @@ tasks:
      echo complex
      echo command
 
-   # Task reference. work_dir and env variables are passed down
+   # Task reference. local_dir, remote_dir and env variables are passed down
    task: simple-1
 
    # List of task references or commands
@@ -393,17 +404,17 @@ tasks:
      - name: inline-command
        cmd: echo "Hello World"
        ignore_errors: true
-       work_dir: /tmp
+       remote_dir: /tmp
        shell: bash
        env:
          foo: bar
 
-     # Task reference. work_dir and env variables are passed down.
+     # Task reference. local_dir, remote_dir and env variables are passed down.
      # Nested task referencing is supported and will result in a
      # flat list of commands
      - task: simple-1
        ignore_errors: true
-       work_dir: /tmp
+       remote_dir: /tmp
        register: results
        env:
          foo: bar

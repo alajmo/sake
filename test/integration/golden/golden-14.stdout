@@ -266,7 +266,8 @@ tasks:
 task: work-ref
 name: ref
 theme: default
-work_dir: /usr
+local_dir: /usr
+remote_dir: /usr
 spec:
     strategy: linear
     batch: 1
@@ -294,7 +295,8 @@ tasks:
 
 name: work-dir-1
 theme: default
-work_dir: /home
+local_dir: /home
+remote_dir: /home
 spec:
     forks: 10000
     output: table
@@ -336,6 +338,79 @@ target:
 tasks: 
     - ref
     - ref
+
+--
+
+name: work-dir-missing
+theme: default
+local_dir: /does-not-exist
+remote_dir: /does-not-exist
+spec:
+    strategy: linear
+    batch: 1
+    forks: 10000
+    output: table
+    report: recap
+cmd: 
+    echo "should not run"
+
+--
+
+name: work-dir-missing-tty
+theme: default
+local_dir: /does-not-exist
+tty: true
+spec:
+    strategy: linear
+    batch: 1
+    forks: 10000
+    output: table
+    report: recap
+cmd: 
+    echo "should not run"
+
+--
+
+name: work-dir-missing-stdout
+theme: default
+local_dir: /does-not-exist
+spec:
+    forks: 10000
+    print: stdout
+    report: recap
+cmd: 
+    echo "should not run"
+
+--
+
+name: work-dir-import
+theme: default
+spec:
+    forks: 10000
+    output: table
+    report: recap
+tasks: 
+    - referenced task
+    - list entry
+
+--
+
+name: work-dir-quoting
+theme: default
+local_dir: /tmp
+remote_dir: /tmp
+spec:
+    forks: 10000
+    output: table
+    report: recap
+tasks: 
+    - mkdir
+    - spaces
+    - home
+    - home quoted
+    - home check
+    - quotes
+    - cleanup
 
 --
 
@@ -494,4 +569,31 @@ tasks:
     - task-0
     - task-1
     - task-2
+
+--
+
+name: work-dir-import-ref
+theme: default
+local_dir: .
+spec:
+    strategy: linear
+    batch: 1
+    forks: 10000
+    output: table
+    report: recap
+cmd: 
+    basename "$PWD"
+
+--
+
+name: work-dir-import-list
+theme: default
+spec:
+    strategy: linear
+    batch: 1
+    forks: 10000
+    output: table
+    report: recap
+tasks: 
+    - list entry
 

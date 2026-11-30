@@ -141,12 +141,13 @@ tasks:
   #####################
   work-ref:
     name: ref
-    work_dir: "/usr" # 3
+    local_dir: "/usr" # 3
+    remote_dir: "/usr" # 3
     cmd: pwd
 
   work-nested:
     name: nested
-    # work_dir: "/sys"
+    # rdir: "/sys"
     tasks:
       - task: work-ref
 
@@ -155,20 +156,23 @@ tasks:
       output: table
     target:
       all: true
-    work_dir: "/home" # 2
+    ldir: "/home" # 2
+    rdir: "/home" # 2
     tasks:
       - task: work-ref
 
       - task: work-ref
         name: Override inline ref
-        work_dir: /opt
+        local_dir: /opt
+        rdir: /opt
 
       - cmd: pwd
         name: Inline
 
       - cmd: pwd
         name: Override inline
-        work_dir: "/" # 1
+        ldir: "/" # 1
+        remote_dir: "/" # 1
 
   work-dir-2:
     spec:
@@ -180,14 +184,16 @@ tasks:
 
       - task: work-ref
         name: Override inline ref
-        work_dir: /opt
+        local_dir: /opt
+        rdir: /opt
 
       - cmd: pwd
         name: Inline
 
       - cmd: pwd
         name: Override inline
-        work_dir: "/" # 1
+        ldir: "/" # 1
+        remote_dir: "/" # 1
 
   work-dir-3:
     spec:
@@ -198,7 +204,70 @@ tasks:
       - task: work-nested
 
       - task: work-nested
-        work_dir: /etc
+        ldir: /etc
+        rdir: /etc
+
+  work-dir-missing:
+    local_dir: /does-not-exist
+    remote_dir: /does-not-exist
+    cmd: echo "should not run"
+
+  work-dir-missing-tty:
+    tty: true
+    local_dir: /does-not-exist
+    cmd: echo "should not run"
+
+  work-dir-missing-stdout:
+    spec:
+      print: stdout
+    local_dir: /does-not-exist
+    cmd: echo "should not run"
+
+  work-dir-import:
+    spec:
+      output: table
+    tasks:
+      - name: referenced task
+        task: work-dir-import-ref
+
+      - task: work-dir-import-list
+
+  work-dir-quoting:
+    spec:
+      output: table
+    # Defaults for the entries below, so an entry whose own dir is ignored
+    # prints `tmp` instead of the expected value
+    ldir: /tmp
+    rdir: /tmp
+    tasks:
+      - name: mkdir
+        cmd: mkdir -p "sake dir" && echo ok
+
+      - name: spaces
+        ldir: /tmp/sake dir
+        rdir: /tmp/sake dir
+        cmd: pwd
+
+      - name: home
+        ldir: . # folder of this file, test/
+        rdir: ~ # bare ~ is YAML null, still means /home/test
+        cmd: basename "$PWD"
+
+      - name: home quoted
+        ldir: ./
+        rdir: "~/"
+        cmd: basename "$PWD"
+
+      - name: home check
+        ldir: ~
+        rdir: ~
+        cmd: test "$PWD" = "$HOME" && echo home
+
+      - name: quotes
+        cmd: echo 'a   b' "it's"
+
+      - name: cleanup
+        cmd: rmdir "sake dir" && echo ok
 
   ############
   # REGISTER #

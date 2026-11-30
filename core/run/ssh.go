@@ -149,23 +149,8 @@ func (c *SSHClient) Run(i int, env []string, workDir string, shell string, cmdSt
 		return err
 	}
 
-	exportedEnv := AsExport(env)
-
-	var cmdString string
-	if workDir != "" {
-		cmdString = fmt.Sprintf("cd %s && %s", workDir, exportedEnv)
-	} else {
-		cmdString = exportedEnv
-	}
-
-	if shell != "" {
-		cmdString = fmt.Sprintf("%s %s '%s'", cmdString, shell, cmdStr)
-	} else {
-		cmdString = fmt.Sprintf("%s %s", cmdString, cmdStr)
-	}
-
 	// Start the remote command.
-	if err := sess.Start(cmdString); err != nil {
+	if err := sess.Start(remoteCmdString(env, workDir, shell, cmdStr)); err != nil {
 		return err
 	}
 
@@ -401,6 +386,45 @@ func AsExport(env []string) string {
 	}
 
 	return exports
+}
+
+// remoteCmdString builds the command line run by the remote login shell:
+// changes to workDir (exiting if that fails, so the command never runs in the
+// wrong directory), exports env and runs cmd, passed to shell if one is set.
+// The cd comes first so task env (e.g. HOME or CDPATH) can't change where it
+// goes, and CDPATH is cleared so a relative dir isn't looked up elsewhere.
+func remoteCmdString(env []string, workDir string, shell string, cmd string) string {
+	prefix := ""
+
+	if workDir != "" {
+		prefix += "CDPATH= cd -- " + quoteRemoteDir(workDir) + " || exit 1;"
+	}
+
+	prefix += AsExport(env)
+
+	if shell != "" {
+		cmd = shell + " " + shellQuote(cmd)
+	}
+
+	if prefix == "" {
+		return cmd
+	}
+
+	return prefix + " " + cmd
+}
+
+// quoteRemoteDir quotes dir for the remote shell, leaving a leading `~`
+// unquoted so it expands to the remote user's home directory.
+func quoteRemoteDir(dir string) string {
+	if dir == "~" {
+		return dir
+	}
+
+	if rest, found := strings.CutPrefix(dir, "~/"); found {
+		return "~/" + shellQuote(rest)
+	}
+
+	return shellQuote(dir)
 }
 
 // shellQuote wraps a value in single quotes for safe use in a POSIX shell,

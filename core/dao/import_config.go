@@ -164,10 +164,12 @@ func (c *ConfigYAML) parseConfig() (Config, error) {
 	//  - Check for cyclic dependencies for tasks
 	taskCycles := []TaskLink{}
 	for i := range cr.Tasks {
+		errIndex := cr.Tasks[i].errIndex
+
 		if cr.Tasks[i].ThemeRef != "" {
 			theme, err := cr.GetTheme(cr.Tasks[i].ThemeRef)
 			if err != nil {
-				cr.TaskErrors[i].Errors = append(cr.TaskErrors[i].Errors, err)
+				cr.TaskErrors[errIndex].Errors = append(cr.TaskErrors[errIndex].Errors, err)
 			} else {
 				cr.Tasks[i].Theme = *theme
 			}
@@ -176,7 +178,7 @@ func (c *ConfigYAML) parseConfig() (Config, error) {
 		if cr.Tasks[i].SpecRef != "" {
 			spec, err := cr.GetSpec(cr.Tasks[i].SpecRef)
 			if err != nil {
-				cr.TaskErrors[i].Errors = append(cr.TaskErrors[i].Errors, err)
+				cr.TaskErrors[errIndex].Errors = append(cr.TaskErrors[errIndex].Errors, err)
 			} else {
 				cr.Tasks[i].Spec = *spec
 			}
@@ -185,7 +187,7 @@ func (c *ConfigYAML) parseConfig() (Config, error) {
 		if cr.Tasks[i].TargetRef != "" {
 			target, err := cr.GetTarget(cr.Tasks[i].TargetRef)
 			if err != nil {
-				cr.TaskErrors[i].Errors = append(cr.TaskErrors[i].Errors, err)
+				cr.TaskErrors[errIndex].Errors = append(cr.TaskErrors[errIndex].Errors, err)
 			} else {
 				cr.Tasks[i].Target = *target
 			}
@@ -193,16 +195,17 @@ func (c *ConfigYAML) parseConfig() (Config, error) {
 
 		if cr.Tasks[i].Cmd != "" {
 			taskCmd := TaskCmd{
-				ID:      cr.Tasks[i].ID,
-				Name:    cr.Tasks[i].Name,
-				Desc:    cr.Tasks[i].Desc,
-				RootDir: filepath.Dir(cr.Tasks[i].context),
-				WorkDir: cr.Tasks[i].WorkDir,
-				Cmd:     cr.Tasks[i].Cmd,
-				Local:   cr.Tasks[i].Local,
-				Shell:   cr.Tasks[i].Shell,
-				TTY:     cr.Tasks[i].TTY,
-				Envs:    cr.Tasks[i].Envs,
+				ID:        cr.Tasks[i].ID,
+				Name:      cr.Tasks[i].Name,
+				Desc:      cr.Tasks[i].Desc,
+				RootDir:   filepath.Dir(cr.Tasks[i].context),
+				LocalDir:  cr.Tasks[i].ResolvedLocalDir(),
+				RemoteDir: cr.Tasks[i].RemoteDir,
+				Cmd:       cr.Tasks[i].Cmd,
+				Local:     cr.Tasks[i].Local,
+				Shell:     cr.Tasks[i].Shell,
+				TTY:       cr.Tasks[i].TTY,
+				Envs:      cr.Tasks[i].Envs,
 			}
 			cr.Tasks[i].Tasks = append(cr.Tasks[i].Tasks, taskCmd)
 		} else {
@@ -410,6 +413,9 @@ func (c *ConfigYAML) loadResources(cr *ConfigResources) {
 			cr.ConfigErrors = append(cr.ConfigErrors, configError)
 		} else {
 			tasks, taskErrors := c.ParseTasksYAML()
+			for k := range tasks {
+				tasks[k].errIndex += len(cr.TaskErrors)
+			}
 			cr.TaskErrors = append(cr.TaskErrors, taskErrors...)
 			cr.Tasks = append(cr.Tasks, tasks...)
 		}

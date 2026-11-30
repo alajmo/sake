@@ -1,0 +1,11 @@
+Index: 49
+Name: Work Dir missing output none
+Cmd: export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go run work-dir-missing -q -s localhost -o none
+WantErr: true
+
+---
+                                                                    
+ localhost      ok=0  unreachable=0  ignored=0  failed=1  skipped=0 
+
+error: localhost | work-dir-missing: chdir /does-not-exist: no such file or directory
+exit status 1

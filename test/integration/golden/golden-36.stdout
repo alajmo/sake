@@ -9,38 +9,22 @@ TASKS
 
  host               | task-0 | task-1                        | task-2 
 --------------------+--------+-------------------------------+--------
- localhost          | 123    |                               | 321    
-                    |        | exit status 65                |        
- 172.24.2.2         | 123    |                               | 321    
-                    |        | Process exited with status 65 |        
- 172.24.2.4         | 123    |                               | 321    
-                    |        | Process exited with status 65 |        
- 172.24.2.2         | 123    |                               | 321    
-                    |        | Process exited with status 65 |        
- 172.24.2.4         | 123    |                               | 321    
-                    |        | Process exited with status 65 |        
- 172.24.2.2         | 123    |                               | 321    
-                    |        | Process exited with status 65 |        
- 172.24.2.4         | 123    |                               | 321    
-                    |        | Process exited with status 65 |        
- 172.24.2.2         | 123    |                               | 321    
-                    |        | Process exited with status 65 |        
- 172.24.2.3         | 123    |                               | 321    
-                    |        | Process exited with status 65 |        
- 172.24.2.4         | 123    |                               | 321    
-                    |        | Process exited with status 65 |        
- 172.24.2.5         | 123    |                               | 321    
-                    |        | Process exited with status 65 |        
- 172.24.2.6         | 123    |                               | 321    
-                    |        | Process exited with status 65 |        
- 172.24.2.7         | 123    |                               | 321    
-                    |        | Process exited with status 65 |        
- 172.24.2.8         | 123    |                               | 321    
-                    |        | Process exited with status 65 |        
- 172.24.2.9         | 123    |                               | 321    
-                    |        | Process exited with status 65 |        
- fd00:dead:beef::10 | 123    |                               | 321    
-                    |        | Process exited with status 65 |        
+ localhost          | 123    | exit status 65                | 321    
+ 172.24.2.2         | 123    | Process exited with status 65 | 321    
+ 172.24.2.4         | 123    | Process exited with status 65 | 321    
+ 172.24.2.2         | 123    | Process exited with status 65 | 321    
+ 172.24.2.4         | 123    | Process exited with status 65 | 321    
+ 172.24.2.2         | 123    | Process exited with status 65 | 321    
+ 172.24.2.4         | 123    | Process exited with status 65 | 321    
+ 172.24.2.2         | 123    | Process exited with status 65 | 321    
+ 172.24.2.3         | 123    | Process exited with status 65 | 321    
+ 172.24.2.4         | 123    | Process exited with status 65 | 321    
+ 172.24.2.5         | 123    | Process exited with status 65 | 321    
+ 172.24.2.6         | 123    | Process exited with status 65 | 321    
+ 172.24.2.7         | 123    | Process exited with status 65 | 321    
+ 172.24.2.8         | 123    | Process exited with status 65 | 321    
+ 172.24.2.9         | 123    | Process exited with status 65 | 321    
+ fd00:dead:beef::10 | 123    | Process exited with status 65 | 321    
                                                                                
  localhost               ok=2   unreachable=0  ignored=1   failed=0  skipped=0 
  172.24.2.2              ok=2   unreachable=0  ignored=1   failed=0  skipped=0 

@@ -170,6 +170,43 @@ func (c *ServerMultipleDef) Error() string {
 	return fmt.Sprintf("can only define one of the following for server `%s`: host, hosts", c.Name)
 }
 
+type WorkDirRemoved struct {
+	Name string
+}
+
+func (c *WorkDirRemoved) Error() string {
+	return fmt.Sprintf("`work_dir` was removed in v0.16.0 (found in `%s`), use `local_dir` (alias `ldir`) for commands run on your machine and `remote_dir` (alias `rdir`) for commands run on servers", c.Name)
+}
+
+type DirDriveRelative struct {
+	Name   string
+	Value  string
+	Volume string
+}
+
+func (c *DirDriveRelative) Error() string {
+	return fmt.Sprintf("local_dir `%s` for `%s` is relative to the current directory of a drive, use an absolute path like `%s\\...`", c.Value, c.Name, c.Volume)
+}
+
+type DirNotString struct {
+	Name string
+	Key  string
+}
+
+func (c *DirNotString) Error() string {
+	return fmt.Sprintf("`%s` for `%s` must be a string", c.Key, c.Name)
+}
+
+type DirAliasMultipleDef struct {
+	Name  string
+	Key   string
+	Alias string
+}
+
+func (c *DirAliasMultipleDef) Error() string {
+	return fmt.Sprintf("can only define one of the following for `%s`: %s, %s (they are the same setting, also when one comes from a YAML merge key `<<`)", c.Name, c.Key, c.Alias)
+}
+
 type ServerBastionMultipleDef struct {
 	Name string
 }

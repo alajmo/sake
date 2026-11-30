@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -138,6 +140,128 @@ func SelectFirstNonEmpty(values ...string) string {
 
 func IsNullNode(node yaml.Node) bool {
 	return node.Kind == 0
+}
+
+// DirYAML holds the directory keys shared by servers, tasks and task refs.
+// They're decoded as nodes because YAML reads a bare `~` as null, and a bare
+// `~` should mean the home directory.
+type DirYAML struct {
+	LocalDir  yaml.Node `yaml:"local_dir"`
+	LDir      yaml.Node `yaml:"ldir"`
+	RemoteDir yaml.Node `yaml:"remote_dir"`
+	RDir      yaml.Node `yaml:"rdir"`
+	WorkDir   yaml.Node `yaml:"work_dir"` // Removed in v0.16.0, only decoded to report an error
+}
+
+// ParseDirs returns the local and remote directory of a server, task or task
+// ref named `name`, rejecting the removed `work_dir`, values that aren't
+// strings and keys set together with their alias.
+func (d DirYAML) ParseDirs(name string) (string, string, []error) {
+	var errs []error
+
+	if !IsNullNode(d.WorkDir) {
+		errs = append(errs, &core.WorkDirRemoved{Name: name})
+	}
+
+	dir := func(key string, node yaml.Node) string {
+		value, err := dirValue(name, key, node)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		return value
+	}
+
+	localDir, lDir := dir("local_dir", d.LocalDir), dir("ldir", d.LDir)
+	remoteDir, rDir := dir("remote_dir", d.RemoteDir), dir("rdir", d.RDir)
+
+	// Any presence counts, so `local_dir: ""` with `ldir: /x` is also an error
+	if !IsNullNode(d.LocalDir) && !IsNullNode(d.LDir) {
+		errs = append(errs, &core.DirAliasMultipleDef{Name: name, Key: "local_dir", Alias: "ldir"})
+	}
+
+	if !IsNullNode(d.RemoteDir) && !IsNullNode(d.RDir) {
+		errs = append(errs, &core.DirAliasMultipleDef{Name: name, Key: "remote_dir", Alias: "rdir"})
+	}
+
+	local := SelectFirstNonEmpty(localDir, lDir)
+
+	// On Windows `D:build` is relative to the current directory of drive D:,
+	// which sake can't know, so require `D:\build`
+	if filepath.VolumeName(local) != "" && !filepath.IsAbs(local) {
+		errs = append(errs, &core.DirDriveRelative{Name: name, Value: local, Volume: filepath.VolumeName(local)})
+	}
+
+	return local, SelectFirstNonEmpty(remoteDir, rDir), errs
+}
+
+// dirValue returns the value of the dir key `key`. A bare `~` decodes as null,
+// so it's recovered from the literal value; other nulls (`null`, empty, or an
+// explicit `!!null ~`) mean unset.
+func dirValue(name string, key string, node yaml.Node) (string, error) {
+	if IsNullNode(node) {
+		return "", nil
+	}
+
+	// `rdir: *app` refers to a value defined elsewhere with `&app`
+	if node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = *node.Alias
+	}
+
+	if node.Kind != yaml.ScalarNode {
+		return "", &core.DirNotString{Name: name, Key: key}
+	}
+
+	if node.ShortTag() == "!!null" {
+		if node.Value == "~" && node.Style&yaml.TaggedStyle == 0 {
+			return "~", nil
+		}
+		return "", nil
+	}
+
+	return node.Value, nil
+}
+
+// homeDir returns the user's home directory: $HOME, else the user database.
+func homeDir() (string, bool) {
+	if home, err := os.UserHomeDir(); err == nil {
+		return home, true
+	}
+	if u, err := user.Current(); err == nil && u.HomeDir != "" {
+		return u.HomeDir, true
+	}
+	return "", false
+}
+
+// ResolveLocalDir returns dir as an absolute path: `~` expands to the home
+// directory and a relative path is joined to baseDir, the folder of the config
+// file that set it. An empty dir stays empty.
+func ResolveLocalDir(dir string, baseDir string) string {
+	if dir == "" {
+		return ""
+	}
+
+	// `~/x`, or `~\x` on Windows
+	if dir == "~" || strings.HasPrefix(dir, "~/") || strings.HasPrefix(dir, "~"+string(filepath.Separator)) {
+		home, ok := homeDir()
+		if !ok {
+			// Keep the `~` so the path stays absolute and the `chdir` error
+			// shows it, instead of silently using another directory
+			return filepath.Join(baseDir, dir)
+		}
+		return filepath.Join(home, strings.TrimPrefix(dir, "~"))
+	}
+
+	if filepath.IsAbs(dir) {
+		return filepath.Clean(dir)
+	}
+
+	// On Windows `/opt` has no drive, so it isn't absolute, but it's still
+	// rooted: use the drive of the config file
+	if filepath.VolumeName(dir) == "" && os.IsPathSeparator(dir[0]) {
+		return filepath.Join(filepath.VolumeName(baseDir), dir)
+	}
+
+	return filepath.Join(baseDir, dir)
 }
 
 func CheckIsMappingNode(node yaml.Node) error {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/alajmo/sake/core/dao"
@@ -52,23 +53,68 @@ func SSHToServer(server dao.Server, disableVerifyHost bool, knownHostFile string
 	return nil
 }
 
-func ExecTTY(cmd string, envs []string) error {
+// relativePathPrefixes mark a shell argument as an explicitly relative path.
+var relativePathPrefixes = []string{"./", "../"}
+
+// checkDirAccess returns an error if dir can't be entered. The kernel does the
+// check, so ACLs count. It uses the real user and group, which are the ones
+// chdir uses unless sake runs setuid or setgid. Only then check the effective
+// IDs (AT_EACCESS): on older kernels, or where seccomp blocks faccessat2, x/sys
+// falls back to checking the mode bits itself, which ignores ACLs.
+func checkDirAccess(dir string) error {
+	if unix.Geteuid() != unix.Getuid() || unix.Getegid() != unix.Getgid() {
+		return unix.Faccessat(unix.AT_FDCWD, dir, unix.X_OK, unix.AT_EACCESS)
+	}
+	return unix.Access(dir, unix.X_OK)
+}
+
+// ExecTTY replaces the current process with `cmd`, run in workDir (if set).
+// It only returns if the command couldn't be started, and then leaves the
+// working directory of sake unchanged.
+func ExecTTY(cmd string, envs []string, workDir string) error {
 	shell := "bash"
 	foundShell, found := os.LookupEnv("SHELL")
 	if found {
 		shell = foundShell
 	}
 
+	if err := checkDir(workDir); err != nil {
+		return err
+	}
+
+	// Changing directory affects the whole process, so block local commands
+	// from starting (they take the read lock) until Exec has replaced it.
+	cwdMu.Lock()
+	defer cwdMu.Unlock() // Only runs if Exec fails
+
+	// Resolve the shell before changing directory, so a relative $SHELL
+	// resolves from where sake was started.
 	execBin, err := exec.LookPath(shell)
 	if err != nil {
 		return err
 	}
+	execBin = absFromCwd(execBin)
 
-	userEnv := append(os.Environ(), envs...)
-	err = unix.Exec(execBin, []string{shell, "-c", cmd}, userEnv)
-	if err != nil {
-		return err
+	userEnv := os.Environ()
+	if workDir != "" {
+		// The previous directory is only needed to go back if Exec fails, so
+		// still run the task when sake was started from a deleted directory.
+		prevDir, getwdErr := os.Getwd()
+		if err := os.Chdir(workDir); err != nil {
+			return err
+		}
+		if getwdErr == nil {
+			defer func() { _ = os.Chdir(prevDir) }() // Only runs if Exec fails
+		}
+
+		// Keep the path as written, e.g. through a symlink. Exec doesn't
+		// dedupe env, so drop the inherited PWD first.
+		userEnv = slices.DeleteFunc(userEnv, func(e string) bool {
+			return strings.HasPrefix(e, "PWD=")
+		})
+		userEnv = append(userEnv, "PWD="+workDir)
 	}
+	userEnv = append(userEnv, envs...)
 
-	return nil
+	return unix.Exec(execBin, []string{shell, "-c", cmd}, userEnv)
 }

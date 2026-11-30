@@ -78,7 +78,8 @@ func dfsTask(task *Task, tn *TaskNode, tm map[string]*TaskNode, cycles *[]TaskLi
 
 			envs := MergeEnvs(tn.TaskRefs[i].Envs, task.Envs)
 
-			workDir := SelectFirstNonEmpty(tn.TaskRefs[i].WorkDir, task.WorkDir)
+			localDir := SelectFirstNonEmpty(tn.TaskRefs[i].LocalDir, task.ResolvedLocalDir())
+			remoteDir := SelectFirstNonEmpty(tn.TaskRefs[i].RemoteDir, task.RemoteDir)
 			shell := SelectFirstNonEmpty(tn.TaskRefs[i].Shell, task.Shell)
 
 			childTask := TaskCmd{
@@ -87,7 +88,8 @@ func dfsTask(task *Task, tn *TaskNode, tm map[string]*TaskNode, cycles *[]TaskLi
 				Desc:         tn.TaskRefs[i].Desc,
 				Register:     tn.TaskRefs[i].Register,
 				RootDir:      filepath.Dir(task.context),
-				WorkDir:      workDir,
+				LocalDir:     localDir,
+				RemoteDir:    remoteDir,
 				Shell:        shell,
 				Cmd:          tn.TaskRefs[i].Cmd,
 				Envs:         envs,
@@ -148,7 +150,8 @@ func dfsTask(task *Task, tn *TaskNode, tm map[string]*TaskNode, cycles *[]TaskLi
 
 				envs := MergeEnvs(tn.TaskRefs[i].Envs, task.Envs, childTask.Envs)
 
-				workDir := SelectFirstNonEmpty(tn.TaskRefs[i].WorkDir, task.WorkDir, childTask.WorkDir)
+				localDir := SelectFirstNonEmpty(tn.TaskRefs[i].LocalDir, task.ResolvedLocalDir(), childTask.ResolvedLocalDir())
+				remoteDir := SelectFirstNonEmpty(tn.TaskRefs[i].RemoteDir, task.RemoteDir, childTask.RemoteDir)
 				shell := SelectFirstNonEmpty(tn.TaskRefs[i].Shell, task.Shell, childTask.Shell)
 
 				// TODO: Should task.Register be set here?
@@ -157,7 +160,8 @@ func dfsTask(task *Task, tn *TaskNode, tm map[string]*TaskNode, cycles *[]TaskLi
 					Name:         name,
 					Desc:         desc,
 					RootDir:      filepath.Dir(task.context),
-					WorkDir:      workDir,
+					LocalDir:     localDir,
+					RemoteDir:    remoteDir,
 					Shell:        shell,
 					Cmd:          childTask.Cmd,
 					Register:     tn.TaskRefs[i].Register,
@@ -201,7 +205,8 @@ func dfsTask(task *Task, tn *TaskNode, tm map[string]*TaskNode, cycles *[]TaskLi
 					// TODO: May need to add IgnoreErrors here
 					tnn.TaskRefs = append(tnn.TaskRefs, k)
 					tnn.TaskRefs[j].Envs = MergeEnvs(tn.TaskRefs[i].Envs, tnn.TaskRefs[j].Envs, childTask.Envs)
-					tnn.TaskRefs[j].WorkDir = SelectFirstNonEmpty(tn.TaskRefs[i].WorkDir, tnn.TaskRefs[j].WorkDir, childTask.WorkDir)
+					tnn.TaskRefs[j].LocalDir = SelectFirstNonEmpty(tn.TaskRefs[i].LocalDir, tnn.TaskRefs[j].LocalDir, childTask.ResolvedLocalDir())
+					tnn.TaskRefs[j].RemoteDir = SelectFirstNonEmpty(tn.TaskRefs[i].RemoteDir, tnn.TaskRefs[j].RemoteDir, childTask.RemoteDir)
 					tnn.TaskRefs[j].Shell = SelectFirstNonEmpty(tn.TaskRefs[i].Shell, tnn.TaskRefs[j].Shell, childTask.Shell)
 				}
 

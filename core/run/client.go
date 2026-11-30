@@ -33,3 +33,23 @@ type ErrConnect struct {
 func (e *ErrConnect) Error() string {
 	return e.Reason
 }
+
+// StartError is returned when a command couldn't be started, e.g. because its
+// local_dir doesn't exist or the shell can't be found. The command counts as
+// failed with return code 1.
+type StartError struct {
+	Err error
+}
+
+func (e *StartError) Error() string {
+	return e.Err.Error()
+}
+
+func (e *StartError) Unwrap() error {
+	return e.Err
+}
+
+// cwdMu guards the working directory of the sake process: ExecTTY changes it
+// (write lock) right before replacing the process, and local commands are
+// started under a read lock so they never see the tty task's directory.
+var cwdMu sync.RWMutex

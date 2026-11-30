@@ -3,6 +3,7 @@ package run
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -89,6 +90,9 @@ func (run *Run) Text(dryRun bool) (dao.ReportData, error) {
 			return reportData, &core.ExecError{Err: err, ExitCode: err.ExitStatus()}
 		case *exec.ExitError:
 			return reportData, &core.ExecError{Err: err, ExitCode: err.ExitCode()}
+		case *StartError:
+			// The error is already shown in the output
+			return reportData, &core.ExecError{Err: err, ExitCode: 1}
 		default:
 			return reportData, err
 		}
@@ -505,7 +509,7 @@ func (run *Run) textWork(
 
 	shell := dao.SelectFirstNonEmpty((*r.Cmd).Shell, r.Task.Shell, r.Server.Shell, run.Config.Shell)
 	shell = core.FormatShell(shell)
-	workDir := getWorkDir((*r.Cmd).Local, (*r.Server).Local, (*r.Cmd).WorkDir, (*r.Server).WorkDir, (*r.Cmd).RootDir, (*r.Server).RootDir)
+	workDir := getWorkDir(r.Cmd.Local || r.Server.Local || r.Cmd.TTY, *r.Cmd, *r.Server)
 	t := TaskContext{
 		rIndex:   r.i,
 		cIndex:   r.j,
@@ -534,6 +538,8 @@ func (run *Run) textWork(
 		errCode = err.ExitStatus()
 	case *exec.ExitError:
 		errCode = err.ExitCode()
+	case *StartError:
+		errCode = 1
 	case *template.ExecError:
 		return err
 	case *core.TemplateParseError:
@@ -592,12 +598,31 @@ func runTextCmd(
 		return buf.String(), bufOut.String(), bufErr.String(), nil
 	}
 
-	if t.tty {
-		return buf.String(), bufOut.String(), bufErr.String(), ExecTTY(t.cmd, t.env)
+	printErr := func(err error) {
+		// Always show why a command didn't start, as it has no other output
+		var startErr *StartError
+		if t.print != "stdout" || errors.As(err, &startErr) {
+			if prefix != "" {
+				fmt.Printf("%s%s\n", prefix, err.Error())
+			} else {
+				fmt.Printf("%s\n", err.Error())
+			}
+		}
 	}
 
-	err := t.client.Run(i, t.env, t.workDir, t.shell, t.cmd)
-	if err != nil {
+	if t.tty {
+		// ExecTTY only returns if the command didn't start
+		if err := ExecTTY(t.cmd, t.env, t.workDir); err != nil {
+			err = &StartError{Err: err}
+			printErr(err)
+			return buf.String(), bufOut.String(), bufErr.String(), err
+		}
+		return buf.String(), bufOut.String(), bufErr.String(), nil
+	}
+
+	if err := t.client.Run(i, t.env, t.workDir, t.shell, t.cmd); err != nil {
+		err = &StartError{Err: err}
+		printErr(err)
 		return buf.String(), bufOut.String(), bufErr.String(), err
 	}
 
@@ -678,14 +703,7 @@ func runTextCmd(
 	wg.Wait()
 
 	if err := t.client.Wait(i); err != nil {
-		if t.print != "stdout" {
-			if prefix != "" {
-				fmt.Printf("%s%s\n", prefix, err.Error())
-			} else {
-				fmt.Printf("%s\n", err.Error())
-			}
-		}
-
+		printErr(err)
 		return buf.String(), bufOut.String(), bufErr.String(), err
 	}
 
@@ -742,8 +760,8 @@ func PrintHeader(value string, ts dao.Text, padding bool) {
 	headerLength := len(core.Strip(value))
 	headerName := text.Colors{text.Reset, text.Bold}
 	var header string
-	if ts.HeaderFiller != "" {
-		header = fmt.Sprintf("\n%s%s\n", headerName.Sprint(value), strings.Repeat(ts.HeaderFiller, width-headerLength-1))
+	if fillerLen := width - headerLength - 1; ts.HeaderFiller != "" && fillerLen > 0 {
+		header = fmt.Sprintf("\n%s%s\n", headerName.Sprint(value), strings.Repeat(ts.HeaderFiller, fillerLen))
 	} else {
 		header = fmt.Sprintf("\n%s\n", headerName.Sprint(value))
 	}
@@ -769,8 +787,8 @@ func printTaskHeader(i int, numTasks int, name string, desc string, ts dao.Text)
 
 	width, _, _ := term.GetSize(0)
 	headerLength := len(core.Strip(header))
-	if width > 0 && ts.HeaderFiller != "" {
-		header = fmt.Sprintf("%s%s", header, strings.Repeat(ts.HeaderFiller, width-headerLength-1))
+	if fillerLen := width - headerLength - 1; ts.HeaderFiller != "" && fillerLen > 0 {
+		header = fmt.Sprintf("%s%s", header, strings.Repeat(ts.HeaderFiller, fillerLen))
 	}
 
 	fmt.Println(header)
