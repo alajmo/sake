@@ -74,6 +74,11 @@ type Task struct {
 
 	context     string // config path
 	contextLine int    // defined at
+
+	// Index of this task's entry in the task errors. Tasks with parse errors
+	// are left out of the task list but keep their entry, so the two lists
+	// don't line up.
+	errIndex int
 }
 
 // Unmarshaled from YAML
@@ -178,6 +183,7 @@ func (c *ConfigYAML) ParseTasksYAML() ([]Task, []ResourceErrors[Task]) {
 			ID:          c.Tasks.Content[i].Value,
 			context:     c.Path,
 			contextLine: c.Tasks.Content[i].Line,
+			errIndex:    j,
 		}
 		re := ResourceErrors[Task]{Resource: task, Errors: []error{}}
 		taskErrors = append(taskErrors, re)

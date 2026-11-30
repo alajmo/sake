@@ -56,11 +56,16 @@ func SSHToServer(server dao.Server, disableVerifyHost bool, knownHostFile string
 // relativePathPrefixes mark a shell argument as an explicitly relative path.
 var relativePathPrefixes = []string{"./", "../"}
 
-// checkDirAccess returns an error if dir can't be entered. It checks with the
-// effective user and group (AT_EACCESS), like the child's chdir, so it agrees
-// with the real chdir under a setuid wrapper.
+// checkDirAccess returns an error if dir can't be entered. The kernel does the
+// check, so ACLs count. It uses the real user and group, which are the ones
+// chdir uses unless sake runs setuid or setgid. Only then check the effective
+// IDs (AT_EACCESS): on older kernels, or where seccomp blocks faccessat2, x/sys
+// falls back to checking the mode bits itself, which ignores ACLs.
 func checkDirAccess(dir string) error {
-	return unix.Faccessat(unix.AT_FDCWD, dir, unix.X_OK, unix.AT_EACCESS)
+	if unix.Geteuid() != unix.Getuid() || unix.Getegid() != unix.Getgid() {
+		return unix.Faccessat(unix.AT_FDCWD, dir, unix.X_OK, unix.AT_EACCESS)
+	}
+	return unix.Access(dir, unix.X_OK)
 }
 
 // ExecTTY replaces the current process with `cmd`, run in workDir (if set).
