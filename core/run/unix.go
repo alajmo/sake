@@ -97,14 +97,15 @@ func ExecTTY(cmd string, envs []string, workDir string) error {
 
 	userEnv := os.Environ()
 	if workDir != "" {
-		prevDir, err := os.Getwd()
-		if err != nil {
-			return err
-		}
+		// The previous directory is only needed to go back if Exec fails, so
+		// still run the task when sake was started from a deleted directory.
+		prevDir, getwdErr := os.Getwd()
 		if err := os.Chdir(workDir); err != nil {
 			return err
 		}
-		defer func() { _ = os.Chdir(prevDir) }() // Only runs if Exec fails
+		if getwdErr == nil {
+			defer func() { _ = os.Chdir(prevDir) }() // Only runs if Exec fails
+		}
 
 		// Keep the path as written, e.g. through a symlink. Exec doesn't
 		// dedupe env, so drop the inherited PWD first.
