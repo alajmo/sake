@@ -742,8 +742,8 @@ func PrintHeader(value string, ts dao.Text, padding bool) {
 	headerLength := len(core.Strip(value))
 	headerName := text.Colors{text.Reset, text.Bold}
 	var header string
-	if ts.HeaderFiller != "" {
-		header = fmt.Sprintf("\n%s%s\n", headerName.Sprint(value), strings.Repeat(ts.HeaderFiller, width-headerLength-1))
+	if fillerLen := width - headerLength - 1; ts.HeaderFiller != "" && fillerLen > 0 {
+		header = fmt.Sprintf("\n%s%s\n", headerName.Sprint(value), strings.Repeat(ts.HeaderFiller, fillerLen))
 	} else {
 		header = fmt.Sprintf("\n%s\n", headerName.Sprint(value))
 	}
@@ -769,8 +769,8 @@ func printTaskHeader(i int, numTasks int, name string, desc string, ts dao.Text)
 
 	width, _, _ := term.GetSize(0)
 	headerLength := len(core.Strip(header))
-	if width > 0 && ts.HeaderFiller != "" {
-		header = fmt.Sprintf("%s%s", header, strings.Repeat(ts.HeaderFiller, width-headerLength-1))
+	if fillerLen := width - headerLength - 1; ts.HeaderFiller != "" && fillerLen > 0 {
+		header = fmt.Sprintf("%s%s", header, strings.Repeat(ts.HeaderFiller, fillerLen))
 	}
 
 	fmt.Println(header)
