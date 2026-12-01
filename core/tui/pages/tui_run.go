@@ -7,6 +7,7 @@ import (
 	"github.com/rivo/tview"
 
 	"github.com/alajmo/sake/core/dao"
+	"github.com/alajmo/sake/core/run"
 	"github.com/alajmo/sake/core/tui/components"
 	"github.com/alajmo/sake/core/tui/misc"
 	"github.com/alajmo/sake/core/tui/views"
@@ -22,6 +23,8 @@ type TRunPage struct {
 	spec       *views.TSpec
 	// Set while a run is going on, shared with the page after a reload
 	running *atomic.Bool
+	// Cancels the run going on (Ctrl-G), shared like running
+	canceler *run.Canceler
 }
 
 func CreateRunPage(
@@ -121,6 +124,9 @@ func CreateRunPage(
 		case tcell.KeyCtrlO:
 			r.spec.ShowSpec(r.optionsSpec())
 			components.OpenModal("spec-modal", "Options", r.spec.View, 35, 14)
+			return nil
+		case tcell.KeyCtrlG:
+			cancelRun(r.running, r.canceler, r.outputView)
 			return nil
 		case tcell.KeyCtrlX:
 			r.outputView.Clear()
@@ -361,11 +367,13 @@ func (r *TRunPage) runTasks() {
 	// for the config, which a reload replaces.
 	specSnapshot := *r.spec
 	config := misc.Config
+	canceler := run.NewCanceler()
+	r.canceler = canceler
 
 	// Run each task
 	go func() {
 		defer r.running.Store(false)
-		runTasksInView(config, selectedTasks, selectedServers, writer, specSnapshot)
+		runTasksInView(config, canceler, selectedTasks, selectedServers, writer, specSnapshot)
 		misc.App.QueueUpdateDraw(func() {})
 	}()
 }
@@ -375,6 +383,7 @@ func (r *TRunPage) runTasks() {
 func (r *TRunPage) Restore(old *TRunPage) {
 	// A run that's still going on blocks Ctrl-R on this page too
 	r.running = old.running
+	r.canceler = old.canceler
 	if r.running.Load() {
 		r.outputView.Write(runFromBeforeReload)
 	}

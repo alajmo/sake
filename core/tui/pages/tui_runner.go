@@ -6,12 +6,14 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/rivo/uniseg"
 
 	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
 	"github.com/alajmo/sake/core/run"
+	"github.com/alajmo/sake/core/tui/components"
 	"github.com/alajmo/sake/core/tui/misc"
 	"github.com/alajmo/sake/core/tui/views"
 )
@@ -19,11 +21,24 @@ import (
 // runFromBeforeReload is shown in the output after a reload during a run
 const runFromBeforeReload = "[yellow]A run from before the reload is still going on, its output isn't shown here. Ctrl-R works again when it's done.[-]\n"
 
+// cancelRun cancels the run going on, if any, and says so in output
+func cancelRun(running *atomic.Bool, canceler *run.Canceler, output *components.TOutput) {
+	if running.Load() && !canceler.Canceled() {
+		canceler.Cancel()
+		output.Write("[yellow]Canceling the run[-]\n")
+	}
+}
+
 // runTasksInView runs tasks one after another, like `sake run`, and stops at
-// the first one that fails
-func runTasksInView(config *dao.Config, tasks []dao.Task, servers []dao.Server, writer io.Writer, spec views.TSpec) {
+// the first one that fails, or when canceler cancels the run
+func runTasksInView(config *dao.Config, canceler *run.Canceler, tasks []dao.Task, servers []dao.Server, writer io.Writer, spec views.TSpec) {
 	for i := range tasks {
-		if err := runInView(config, &tasks[i], servers, writer, spec); err == nil {
+		err := runInView(config, canceler, &tasks[i], servers, writer, spec)
+		if canceler.Canceled() {
+			_, _ = fmt.Fprintf(writer, "[yellow]Canceled[-]\n")
+			return
+		}
+		if err == nil {
 			continue
 		}
 
@@ -43,10 +58,11 @@ func runTasksInView(config *dao.Config, tasks []dao.Task, servers []dao.Server, 
 // Options view override the task's spec, as flags do. Messages are written in
 // the view's markup, command output is escaped so it's shown as is. It returns
 // an error when `sake run` would, which stops a run of several tasks.
+// canceler cancels the run's commands [optional].
 //
 // config is read on the event loop when the run starts, as a reload replaces
 // misc.Config while the run goes on.
-func runInView(config *dao.Config, task *dao.Task, servers []dao.Server, writer io.Writer, spec views.TSpec) error {
+func runInView(config *dao.Config, canceler *run.Canceler, task *dao.Task, servers []dao.Server, writer io.Writer, spec views.TSpec) error {
 	output := misc.NewEscapeWriter(writer)
 
 	// Run a copy of the task: ParseTask writes the evaluated env into the
@@ -76,6 +92,7 @@ func runInView(config *dao.Config, task *dao.Task, servers []dao.Server, writer 
 		NoPrompt:      true,
 		// Quitting the TUI stops the local commands, see RunTui
 		OwnProcessGroups: true,
+		Canceler:         canceler,
 	}
 
 	if err := runner.SetKnownHostsFile(""); err != nil {

@@ -21,7 +21,9 @@ Tasks run with their own spec. The options view (Ctrl-o) shows the spec of
 the first selected task, and the options you change in it apply to every task
 you run, as flags do with ` + "`sake run`" + `. A run takes the selected tasks and
 servers that the filters show, runs the tasks in the order you selected them,
-and stops at the first task that fails, as ` + "`sake run`" + ` does.
+and stops at the first task that fails, as ` + "`sake run`" + ` does. Ctrl-g cancels a
+run: its local commands stop, and its SSH connections close, which stops a
+remote command once it notices.
 
 Runs don't ask questions: a server with an unknown host key, or an identity
 file that needs a passphrase, is unreachable. Add the key to ssh-agent, or run

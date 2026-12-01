@@ -104,6 +104,7 @@ func createShortcutsTable() (*tview.Flex, *tview.Table) {
 				{"Shift + S", "SSH to server (servers view)"},
 				{"Space, Enter", "Toggle selection"},
 				{"Ctrl + r", "Run the selected tasks and servers shown"},
+				{"Ctrl + g", "Cancel the run going on"},
 				{"Ctrl + x", "Clear output"},
 			},
 		},

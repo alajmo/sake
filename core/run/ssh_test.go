@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -225,5 +226,32 @@ func TestSetClientsNoPromptPassphraseWithAgent(t *testing.T) {
 	if len(unreachable) != 1 || unreachable[0].Name != "not-in-agent" ||
 		!strings.Contains(unreachable[0].Reason, "unable to authenticate") || !strings.Contains(unreachable[0].Reason, "needs a passphrase") {
 		t.Errorf("unreachable servers are %+v, want not-in-agent, which can't authenticate and needs a passphrase", unreachable)
+	}
+}
+
+// Canceling a run closes its SSH connections
+func TestCancelerClosesConnections(t *testing.T) {
+	identity, pub, priv := writeKey(t, "secret")
+	startAgent(t, priv)
+	servers := []dao.Server{{Name: "remote", Host: "127.0.0.1", Port: startSSHServer(t, pub), User: "test", IdentityFile: &identity}}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	canceler := NewCanceler()
+	runner := &Run{Servers: servers, Task: task, Config: dao.Config{DefaultTimeout: 5, DisableVerifyHost: true}, NoPrompt: true, Canceler: canceler}
+
+	numClients := len(servers) * 2
+	unreachable, err := runner.SetClients(task, &core.RunFlags{}, numClients, make(chan Client, numClients), make(chan ErrConnect, numClients))
+	if err != nil || len(unreachable) > 0 {
+		t.Fatalf("connecting gives %v, %+v", err, unreachable)
+	}
+	t.Cleanup(runner.CleanupClients)
+
+	canceler.Cancel()
+
+	closed := make(chan error, 1)
+	go func() { closed <- runner.RemoteClients["remote"].(*SSHClient).conn.Wait() }()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the connection is still open after Cancel")
 	}
 }

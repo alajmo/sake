@@ -1,12 +1,14 @@
 package pages
 
 import (
+	"fmt"
 	"sync/atomic"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 
 	"github.com/alajmo/sake/core/dao"
+	"github.com/alajmo/sake/core/run"
 	"github.com/alajmo/sake/core/tui/components"
 	"github.com/alajmo/sake/core/tui/misc"
 	"github.com/alajmo/sake/core/tui/views"
@@ -22,6 +24,8 @@ type TExecPage struct {
 	spec        *views.TSpec
 	// Set while a run is going on, shared with the page after a reload
 	running *atomic.Bool
+	// Cancels the run going on (Ctrl-G), shared like running
+	canceler *run.Canceler
 }
 
 func CreateExecPage(
@@ -166,6 +170,9 @@ func CreateExecPage(
 			nextPrimitive := misc.FocusPrevious(e.focusable)
 			misc.ExecLastFocus = nextPrimitive
 			return nil
+		case tcell.KeyCtrlG:
+			cancelRun(e.running, e.canceler, e.outputView)
+			return nil
 		case tcell.KeyCtrlX:
 			// In the command area, Ctrl-X cuts the selected text
 			if misc.App.GetFocus() == e.commandArea {
@@ -244,6 +251,7 @@ func (e *TExecPage) updateExecFocusable() []*misc.TItem {
 func (e *TExecPage) Restore(old *TExecPage) {
 	// A run that's still going on blocks Ctrl-R on this page too
 	e.running = old.running
+	e.canceler = old.canceler
 	if e.running.Load() {
 		e.outputView.Write(runFromBeforeReload)
 	}
@@ -287,11 +295,16 @@ func (e *TExecPage) execCommand() {
 	specSnapshot := *e.spec
 	config := misc.Config
 	task := commandTask(command)
+	canceler := run.NewCanceler()
+	e.canceler = canceler
 
 	// Run command, its errors are shown in the output
 	go func() {
 		defer e.running.Store(false)
-		_ = runInView(config, task, selectedServers, writer, specSnapshot)
+		_ = runInView(config, canceler, task, selectedServers, writer, specSnapshot)
+		if canceler.Canceled() {
+			_, _ = fmt.Fprintf(writer, "[yellow]Canceled[-]\n")
+		}
 		misc.App.QueueUpdateDraw(func() {})
 	}()
 }

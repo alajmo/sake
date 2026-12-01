@@ -8,11 +8,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rivo/tview"
 	"github.com/rivo/uniseg"
 
 	"github.com/alajmo/sake/core/dao"
+	"github.com/alajmo/sake/core/run"
 	"github.com/alajmo/sake/core/tui/misc"
 	"github.com/alajmo/sake/core/tui/views"
 )
@@ -101,6 +103,9 @@ tasks:
   which-config:
     cmd: echo "config $WHICH"
 
+  long:
+    cmd: sleep 30 & echo $! > "$PID_FILE"; wait
+
   reverse:
     spec:
       order: reverse_inventory
@@ -162,7 +167,7 @@ func runInTestView(t *testing.T, config dao.Config, name string, spec views.TSpe
 
 	view := tview.NewTextView().SetDynamicColors(true)
 	// The tests check what the view shows, errors included
-	_ = runInView(&config, task, servers, misc.NewThreadSafeWriter(view), spec)
+	_ = runInView(&config, nil, task, servers, misc.NewThreadSafeWriter(view), spec)
 	return view.GetText(true)
 }
 
@@ -308,7 +313,7 @@ func runTasksInTestView(t *testing.T, config dao.Config, taskNames []string, ser
 	}
 
 	view := tview.NewTextView().SetDynamicColors(true)
-	runTasksInView(&config, tasks, servers, misc.NewThreadSafeWriter(view), views.TSpec{})
+	runTasksInView(&config, nil, tasks, servers, misc.NewThreadSafeWriter(view), views.TSpec{})
 	return view.GetText(true)
 }
 
@@ -428,5 +433,52 @@ func TestRunInViewRefusesAsking(t *testing.T) {
 		if !strings.Contains(shown, "Error: task "+name+" asks before running") || strings.Contains(shown, "task ran") {
 			t.Errorf("doesn't refuse task %s:\n%s", name, shown)
 		}
+	}
+}
+
+// Canceling a run ends it, and the tasks after it don't run
+func TestRunTasksInViewCancel(t *testing.T) {
+	config := readRunnerTestConfig(t)
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	t.Setenv("PID_FILE", pidFile)
+
+	var tasks []dao.Task
+	for _, name := range []string{"long", "brackets"} {
+		task, err := config.GetTask(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tasks = append(tasks, *task)
+	}
+	server, err := config.GetServer("local")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	canceler := run.NewCanceler()
+	view := tview.NewTextView().SetDynamicColors(true)
+	done := make(chan bool)
+	go func() {
+		runTasksInView(&config, canceler, tasks, []dao.Server{*server}, misc.NewThreadSafeWriter(view), views.TSpec{})
+		close(done)
+	}()
+
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if data, _ := os.ReadFile(pidFile); len(data) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the long task didn't start")
+		}
+	}
+	canceler.Cancel()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run doesn't end when canceled")
+	}
+	if shown := view.GetText(true); !strings.Contains(shown, "Canceled") || strings.Contains(shown, "[ok] done") {
+		t.Errorf("the run isn't canceled, or the task after it runs:\n%s", shown)
 	}
 }

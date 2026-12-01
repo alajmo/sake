@@ -24,6 +24,10 @@ type LocalhostClient struct {
 	// StopLocalCommands stops (see Run.OwnProcessGroups)
 	OwnProcessGroup bool
 
+	// Canceler stops the commands, which run in their own process group, when
+	// their run is canceled [optional]
+	Canceler *Canceler
+
 	Sessions []LocalSession
 }
 
@@ -68,6 +72,9 @@ type LocalSession struct {
 	stdout  io.Reader
 	stderr  io.Reader
 	running bool
+
+	// Forgets the command in the run's Canceler, once it's done
+	forgetCancel func()
 }
 
 func (c *LocalhostClient) Connect(dialer SSHDialFunc, _ bool, _ string, _ uint, mu *sync.Mutex) *ErrConnect {
@@ -137,11 +144,15 @@ func (c *LocalhostClient) Run(i int, env []string, workDir string, shell string,
 		return err
 	}
 
+	start := cmd.Start
 	if c.OwnProcessGroup {
-		err = startOwnGroup(cmd)
-	} else {
-		err = cmd.Start()
+		start = func() error { return startOwnGroup(cmd) }
 	}
+	var canceler *Canceler
+	if c.OwnProcessGroup {
+		canceler = c.Canceler
+	}
+	c.Sessions[i].forgetCancel, err = canceler.start(start, func() { stopProcessGroup(cmd) })
 	if err != nil {
 		return err
 	}
@@ -156,6 +167,7 @@ func (c *LocalhostClient) Wait(i int) error {
 	}
 	err := c.Sessions[i].cmd.Wait()
 	c.Sessions[i].running = false
+	c.Sessions[i].forgetCancel()
 
 	ownGroupCmds.Lock()
 	delete(ownGroupCmds.cmds, c.Sessions[i].cmd)

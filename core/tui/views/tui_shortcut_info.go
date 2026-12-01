@@ -28,6 +28,7 @@ func getShortcutInfo(shortcuts []Shortcut) string {
 func CreateRunInfoView() *tview.TextView {
 	shortcuts := []Shortcut{
 		{"Ctrl-r", "Run"},
+		{"Ctrl-g", "Cancel"},
 		{"Ctrl-s", "Toggle View"},
 		{"Ctrl-e", "Toggle Table/Tree"},
 		{"Ctrl-o", "Options"},
@@ -45,6 +46,7 @@ func CreateRunInfoView() *tview.TextView {
 func CreateExecInfoView() *tview.TextView {
 	shortcuts := []Shortcut{
 		{"Ctrl-r", "Run"},
+		{"Ctrl-g", "Cancel"},
 		{"Ctrl-x", "Clear"},
 		{"Ctrl-o", "Options"},
 	}

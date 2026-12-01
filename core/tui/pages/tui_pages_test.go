@@ -3,12 +3,14 @@ package pages
 import (
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 
 	"github.com/alajmo/sake/core/dao"
+	"github.com/alajmo/sake/core/run"
 	"github.com/alajmo/sake/core/tui/misc"
 )
 
@@ -280,6 +282,39 @@ func TestFilterKeepsCtrlE(t *testing.T) {
 		pane.root.InputHandler()(ctrlE, func(p tview.Primitive) { misc.App.SetFocus(p) })
 		if style := pane.style(); !strings.HasSuffix(style, "-table") || misc.App.GetFocus() != pane.filter {
 			t.Errorf("%s: Ctrl-E in the filter switches the pane to %s", name, style)
+		}
+	}
+}
+
+// Ctrl-G cancels the run going on, on the Run and Exec pages
+func TestPagesCancelRun(t *testing.T) {
+	previousApp, previousSearch := misc.App, misc.PageSearch
+	misc.App = tview.NewApplication()
+	misc.PageSearch = map[string]*tview.InputField{}
+	t.Cleanup(func() { misc.App, misc.PageSearch = previousApp, previousSearch })
+
+	tasks := []dao.Task{{ID: "deploy", Name: "deploy"}}
+	servers := []dao.Server{{Name: "web", Host: "web"}}
+	runPage, execPage := CreateRunPage(tasks, servers, nil), CreateExecPage(servers, nil)
+	ctrlG := tcell.NewEventKey(tcell.KeyCtrlG, 0, tcell.ModNone)
+
+	for name, page := range map[string]struct {
+		root     *tview.Flex
+		running  *atomic.Bool
+		canceler **run.Canceler
+		output   *tview.TextView
+	}{
+		"run":  {runPage.Root, runPage.running, &runPage.canceler, runPage.outputView.Output},
+		"exec": {execPage.Root, execPage.running, &execPage.canceler, execPage.outputView.Output},
+	} {
+		// No run going on
+		page.root.GetInputCapture()(ctrlG)
+
+		*page.canceler = run.NewCanceler()
+		page.running.Store(true)
+		page.root.GetInputCapture()(ctrlG)
+		if !(*page.canceler).Canceled() || !strings.Contains(page.output.GetText(true), "Canceling the run") {
+			t.Errorf("%s: Ctrl-G doesn't cancel the run", name)
 		}
 	}
 }

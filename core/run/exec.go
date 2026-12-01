@@ -47,6 +47,10 @@ type Run struct {
 	// session, without a terminal), for the TUI, whose raw terminal doesn't send
 	// them Ctrl-C. StopLocalCommands stops them, with the processes they started.
 	OwnProcessGroups bool
+
+	// Canceler cancels the run from another goroutine, with OwnProcessGroups
+	// [optional]
+	Canceler *Canceler
 }
 
 type startError struct {
@@ -323,6 +327,7 @@ func (run *Run) SetClients(
 			User:            server.User,
 			Host:            server.Host,
 			OwnProcessGroup: run.OwnProcessGroups,
+			Canceler:        run.Canceler,
 		}
 
 		switch strategy {
@@ -406,6 +411,15 @@ func (run *Run) SetClients(
 				errCh <- *err
 				return
 			}
+		}
+
+		// Canceling the run closes the connection, which ends its commands.
+		// If it's already canceled, the server is unreachable.
+		closeConn := func() { _ = remote.conn.Close() }
+		if _, err := run.Canceler.start(func() error { return nil }, closeConn); err != nil {
+			closeConn()
+			errCh <- ErrConnect{Name: server.Name, User: server.User, Host: server.Host, Port: server.Port, Reason: err.Error()}
+			return
 		}
 
 		clientCh <- remote

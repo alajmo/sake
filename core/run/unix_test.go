@@ -3,6 +3,7 @@
 package run
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -124,5 +125,49 @@ func TestOwnProcessGroupSession(t *testing.T) {
 	pid := client.Sessions[0].cmd.Process.Pid
 	if sid, err := unix.Getsid(pid); err != nil || sid != pid {
 		t.Errorf("command's session is %d (%v), want its own, %d", sid, err, pid)
+	}
+}
+
+// Canceling a run stops its local commands, with the processes they started,
+// and keeps it from starting more
+func TestCancelerStopsLocalCommands(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	canceler := NewCanceler()
+	client := &LocalhostClient{Sessions: []LocalSession{{}}, OwnProcessGroup: true, Canceler: canceler}
+	if err := client.Run(0, nil, "", "sh -c", fmt.Sprintf("sleep 30 & echo $! > %s; wait", pidFile)); err != nil {
+		t.Fatal(err)
+	}
+	var sleep int
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		data, _ := os.ReadFile(pidFile)
+		if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+			sleep = pid
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the command didn't start sleep")
+		}
+	}
+
+	canceler.Cancel()
+
+	done := make(chan error, 1)
+	go func() { done <- client.Wait(0) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the command still runs")
+	}
+	for deadline := time.Now().Add(5 * time.Second); alive(sleep); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the command's sleep still runs")
+		}
+	}
+
+	if err := client.Run(0, nil, "", "sh -c", "true"); !errors.Is(err, ErrCanceled) {
+		if err == nil {
+			_ = client.Wait(0)
+		}
+		t.Errorf("a command after Cancel gives %v, want ErrCanceled", err)
 	}
 }
