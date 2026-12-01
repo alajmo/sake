@@ -6,7 +6,6 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
-	"golang.org/x/term"
 
 	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/tui/misc"
@@ -95,13 +94,7 @@ func CloseDescribeModal() bool {
 
 // OpenModal opens a modal with custom content
 func OpenModal(pageTitle string, title string, content tview.Primitive, width int, height int) {
-	termWidth, termHeight, _ := term.GetSize(0)
-	if termWidth == 0 {
-		termWidth = 80
-	}
-	if termHeight == 0 {
-		termHeight = 24
-	}
+	termWidth, termHeight := screenSize()
 	if width > termWidth {
 		width = termWidth - 5
 	}
@@ -153,15 +146,20 @@ func OpenModal(pageTitle string, title string, content tview.Primitive, width in
 	misc.App.SetFocus(content)
 }
 
+// screenSize returns the size of the TUI's screen, which the root pages fill
+// once drawn, else 80x24. (The terminal's size from stdin can be another file.)
+func screenSize() (int, int) {
+	if misc.Pages != nil {
+		if _, _, width, height := misc.Pages.GetRect(); width > 0 && height > 0 {
+			return width, height
+		}
+	}
+	return 80, 24
+}
+
 // getTextModalSize calculates appropriate modal dimensions based on content
 func getTextModalSize(text string) (int, int) {
-	termWidth, termHeight, _ := term.GetSize(0)
-	if termWidth == 0 {
-		termWidth = 80
-	}
-	if termHeight == 0 {
-		termHeight = 24
-	}
+	termWidth, termHeight := screenSize()
 
 	lines := strings.Split(text, "\n")
 	height := len(lines) + 6 // padding for borders and title
