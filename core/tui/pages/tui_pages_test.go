@@ -2,6 +2,7 @@ package pages
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gdamore/tcell/v2"
@@ -177,5 +178,39 @@ func TestCommandTaskUsesDefaults(t *testing.T) {
 	task := commandTask("uptime")
 	if task.Spec.Output != "table" || task.Theme.Text.Prefix != "custom" {
 		t.Errorf("command runs with output %q and prefix %q, want the config's default spec and theme", task.Spec.Output, task.Theme.Text.Prefix)
+	}
+}
+
+// On the Exec page, the number keys focus the panes with those numbers
+func TestExecPagePaneNumbers(t *testing.T) {
+	previousApp, previousSearch := misc.App, misc.PageSearch
+	misc.App = tview.NewApplication()
+	misc.PageSearch = map[string]*tview.InputField{}
+	t.Cleanup(func() { misc.App, misc.PageSearch = previousApp, previousSearch })
+
+	exec := CreateExecPage([]dao.Server{{Name: "web", Host: "web", Tags: []string{"web"}}}, []string{"web"})
+	titles := map[rune]string{
+		'1': exec.commandArea.GetTitle(),
+		'2': exec.outputView.Root.GetTitle(),
+		'3': exec.serverData.ServerTableView.Root.GetTitle(),
+		'4': exec.serverData.TagView.Root.GetTitle(),
+	}
+	panes := map[rune]tview.Primitive{
+		'1': exec.commandArea,
+		'2': exec.outputView.Output,
+		'3': exec.serverData.ServerTableView.Table,
+		'4': exec.serverData.TagView.List,
+	}
+
+	misc.App.SetFocus(exec.serverData.ServerTableView.Table)
+	for key, pane := range panes {
+		if shown := misc.ShownText(titles[key]); !strings.Contains(shown, "["+string(key)+"]") {
+			t.Errorf("pane %c is titled %q", key, shown)
+		}
+		exec.Root.GetInputCapture()(tcell.NewEventKey(tcell.KeyRune, key, tcell.ModNone))
+		if misc.App.GetFocus() != pane {
+			t.Errorf("%c focuses another pane", key)
+		}
+		misc.App.SetFocus(exec.serverData.ServerTableView.Table)
 	}
 }

@@ -30,12 +30,13 @@ func CreateExecPage(
 ) *TExecPage {
 	e := &TExecPage{running: new(atomic.Bool)}
 
-	// Data
+	// Data. The panes are numbered in focus order: command, output,
+	// servers and tags.
 	e.serverData = views.CreateServersData(
 		servers,
 		serverTags,
 		[]string{"Server", "Host", "Tags"},
-		1,
+		3,
 		true,
 		true,
 		true,
@@ -45,13 +46,13 @@ func CreateExecPage(
 	// Command input area
 	e.commandArea = tview.NewTextArea()
 	e.commandArea.SetBorder(true)
-	e.commandArea.SetTitle(" Command ")
+	e.commandArea.SetTitle(misc.Escape(" [1] Command "))
 	e.commandArea.SetTitleAlign(tview.AlignLeft)
 	e.commandArea.SetBorderColor(misc.STYLE_BORDER.Fg)
 	e.commandArea.SetPlaceholder("Enter command to execute...")
 
 	// Output view
-	e.outputView = &components.TOutput{Title: "Output"}
+	e.outputView = &components.TOutput{Title: "[2] Output"}
 	e.outputView.Create()
 
 	// Spec options
