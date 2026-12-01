@@ -55,6 +55,15 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 	task.Spec.Step = false
 	task.Theme.Text.HeaderFiller = ""
 
+	// A tty command replaces the sake process, which would end the TUI
+	for _, cmd := range task.Tasks {
+		if cmd.TTY {
+			name := dao.SelectFirstNonEmpty(task.ID, task.Name)
+			_, _ = fmt.Fprintf(writer, "[red]Error: task %s uses tty, which can't run in the TUI, run it with `sake run` instead[-]\n", tview.Escape(name))
+			return
+		}
+	}
+
 	// Apply spec options to task
 	task.Spec.Strategy = spec.Strategy
 	task.Spec.Output = spec.Output
