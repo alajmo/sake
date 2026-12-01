@@ -1,6 +1,8 @@
 package views
 
 import (
+	"cmp"
+
 	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
 	"github.com/alajmo/sake/core/tui/components"
@@ -75,7 +77,8 @@ func (spec *TSpec) ShowSpec(taskSpec dao.Spec) {
 		spec.Output = ViewOutput(taskSpec.Output)
 	}
 	if !spec.Changed.Strategy {
-		spec.Strategy = taskSpec.Strategy
+		// A spec without a strategy runs linear
+		spec.Strategy = cmp.Or(taskSpec.Strategy, "linear")
 	}
 	if !spec.Changed.IgnoreErrors {
 		spec.IgnoreErrors = taskSpec.IgnoreErrors

@@ -57,3 +57,14 @@ func TestSpecViewShowsTaskSpec(t *testing.T) {
 		t.Errorf("flags are %+v, %+v, want only Ignore Errors off", *runFlags, *setRunFlags)
 	}
 }
+
+// A spec without a strategy, which runs linear, is shown as linear
+func TestSpecViewShowsDefaultStrategy(t *testing.T) {
+	spec := CreateSpecView()
+	strategy := spec.View.GetItem(1).(*tview.TextView)
+
+	spec.ShowSpec(dao.Spec{Output: "table"})
+	if shown := strategy.GetText(true); spec.Strategy != "linear" || shown != " Strategy: linear " {
+		t.Errorf("view shows strategy %q as %q, want linear", spec.Strategy, shown)
+	}
+}
