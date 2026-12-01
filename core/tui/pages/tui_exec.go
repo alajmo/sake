@@ -356,5 +356,6 @@ func (e *TExecPage) runCommand(command string, servers []dao.Server, writer io.W
 		Theme: dao.DEFAULT_THEME,
 	}
 
-	runInView(task, servers, writer, spec)
+	// The run's errors are shown in the output
+	_ = runInView(task, servers, writer, spec)
 }

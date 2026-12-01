@@ -15,11 +15,31 @@ import (
 	"github.com/alajmo/sake/core/tui/views"
 )
 
+// runTasksInView runs tasks one after another, like `sake run`, and stops at
+// the first one that fails
+func runTasksInView(tasks []dao.Task, servers []dao.Server, writer io.Writer, spec views.TSpec) {
+	for i := range tasks {
+		if err := runInView(&tasks[i], servers, writer, spec); err == nil {
+			continue
+		}
+
+		if rest := tasks[i+1:]; len(rest) > 0 {
+			var names []string
+			for _, task := range rest {
+				names = append(names, task.ID)
+			}
+			_, _ = fmt.Fprintf(writer, "[yellow]Stopped, so these tasks didn't run: %s[-]\n", misc.Escape(strings.Join(names, ", ")))
+		}
+		return
+	}
+}
+
 // runInView runs task on servers, like `sake run`, and writes its output to
 // writer, the output view of the Run or Exec page. The options changed in the
 // Options view override the task's spec, as flags do. Messages are written in
-// the view's markup, command output is escaped so it's shown as is.
-func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec views.TSpec) {
+// the view's markup, command output is escaped so it's shown as is. It returns
+// an error when `sake run` would, which stops a run of several tasks.
+func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec views.TSpec) error {
 	config := misc.Config
 	output := misc.NewEscapeWriter(writer)
 
@@ -45,21 +65,21 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 
 	if err := runner.SetKnownHostsFile(""); err != nil {
 		_, _ = fmt.Fprintf(writer, "[red]Error setting the known hosts file: %s[-]\n", misc.Escape(err.Error()))
-		return
+		return err
 	}
 
 	// Evaluate config env
 	configEnv, err := dao.EvaluateEnv(config.Envs)
 	if err != nil {
 		_, _ = fmt.Fprintf(writer, "[red]Error evaluating config env: %s[-]\n", misc.Escape(err.Error()))
-		return
+		return err
 	}
 
 	// Parse task
 	err = runner.ParseTask(configEnv, []string{}, runFlags, setRunFlags)
 	if err != nil {
 		_, _ = fmt.Fprintf(writer, "[red]Error parsing task: %s[-]\n", misc.Escape(err.Error()))
-		return
+		return err
 	}
 
 	// The output view isn't a terminal: don't ask before each command (step),
@@ -73,7 +93,7 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 		if cmd.TTY {
 			name := dao.SelectFirstNonEmpty(task.ID, task.Name)
 			_, _ = fmt.Fprintf(writer, "[red]Error: task %s uses tty, which can't run in the TUI, run it with `sake run` instead[-]\n", misc.Escape(name))
-			return
+			return fmt.Errorf("task %s uses tty", name)
 		}
 	}
 
@@ -81,14 +101,14 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 	errConnects, err := run.ParseServers(config.SSHConfigFile, &runner.Servers, runFlags, task.Spec.Order)
 	if err != nil {
 		_, _ = fmt.Fprintf(writer, "[red]Error parsing servers: %s[-]\n", misc.Escape(err.Error()))
-		return
+		return err
 	}
 
 	if len(errConnects) > 0 {
 		for _, e := range errConnects {
 			_, _ = fmt.Fprintf(writer, "[red]Parse error for %s: %s[-]\n", misc.Escape(e.Name), misc.Escape(e.Reason))
 		}
-		return
+		return errors.New("servers can't be parsed")
 	}
 
 	// Set up clients
@@ -99,7 +119,7 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 	errConnect, err := runner.SetClients(task, runFlags, numClients, clientCh, errCh)
 	if err != nil {
 		_, _ = fmt.Fprintf(writer, "[red]Error setting up clients: %s[-]\n", misc.Escape(err.Error()))
-		return
+		return err
 	}
 	// Close the connections to the reachable hosts, also when the run stops early
 	defer runner.CleanupClients()
@@ -110,7 +130,7 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 			_, _ = fmt.Fprintf(writer, "%s\n", misc.Escape(fmt.Sprintf("  - %s (%s): %s", e.Name, e.Host, e.Reason)))
 		}
 		if !task.Spec.IgnoreUnreachable {
-			return
+			return errors.New("unreachable hosts")
 		}
 	}
 
@@ -131,7 +151,7 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 
 	if len(runner.Servers) == 0 {
 		_, _ = fmt.Fprintf(writer, "[yellow]No reachable servers[-]\n")
-		return
+		return nil
 	}
 
 	// Execute task based on output type
@@ -151,6 +171,7 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 		_, runErr = runner.Text(false, output, output)
 	}
 	writeRunError(writer, runErr)
+	return runErr
 }
 
 // writeRunError shows why a run stopped, as the CLI does on exit. An ExecError

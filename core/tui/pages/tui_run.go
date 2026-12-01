@@ -358,9 +358,7 @@ func (r *TRunPage) runTasks() {
 	// Run each task
 	go func() {
 		defer r.running.Store(false)
-		for _, task := range selectedTasks {
-			runInView(&task, selectedServers, writer, specSnapshot)
-		}
+		runTasksInView(selectedTasks, selectedServers, writer, specSnapshot)
 		misc.App.QueueUpdateDraw(func() {})
 	}()
 }

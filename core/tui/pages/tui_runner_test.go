@@ -135,7 +135,8 @@ func runInTestView(t *testing.T, config dao.Config, name string, spec views.TSpe
 	}
 
 	view := tview.NewTextView().SetDynamicColors(true)
-	runInView(task, servers, misc.NewThreadSafeWriter(view), spec)
+	// The tests check what the view shows, errors included
+	_ = runInView(task, servers, misc.NewThreadSafeWriter(view), spec)
 	return view.GetText(true)
 }
 
@@ -253,5 +254,44 @@ func TestRunInViewEvaluatesEnvEachRun(t *testing.T) {
 		if shown := runInTestView(t, config, "env", views.TSpec{}); !strings.Contains(shown, "value "+value) {
 			t.Errorf("run doesn't show value %s:\n%s", value, shown)
 		}
+	}
+}
+
+// runTasksInTestView runs the tasks names on local, as Ctrl-R on the Run page
+// does, and returns the text the view shows
+func runTasksInTestView(t *testing.T, config dao.Config, names ...string) string {
+	var tasks []dao.Task
+	for _, name := range names {
+		task, err := config.GetTask(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tasks = append(tasks, *task)
+	}
+	server, err := config.GetServer("local")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	view := tview.NewTextView().SetDynamicColors(true)
+	runTasksInView(tasks, []dao.Server{*server}, misc.NewThreadSafeWriter(view), views.TSpec{})
+	return view.GetText(true)
+}
+
+// Like `sake run`, a run of several tasks stops at the first that fails
+func TestRunTasksInViewStopsAtFailure(t *testing.T) {
+	config := readRunnerTestConfig(t)
+
+	shown := runTasksInTestView(t, config, "fail", "brackets", "table-spec")
+	if !strings.Contains(shown, "before") || strings.Contains(shown, "[ok] done") {
+		t.Errorf("tasks after the failed one run:\n%s", shown)
+	}
+	if !strings.Contains(shown, "these tasks didn't run: brackets, table-spec") {
+		t.Errorf("output doesn't say which tasks didn't run:\n%s", shown)
+	}
+
+	shown = runTasksInTestView(t, config, "brackets", "fail")
+	if !strings.Contains(shown, "[ok] done") || !strings.Contains(shown, "before") || strings.Contains(shown, "didn't run") {
+		t.Errorf("tasks don't all run:\n%s", shown)
 	}
 }
