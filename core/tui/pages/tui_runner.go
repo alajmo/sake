@@ -50,6 +50,13 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 	taskCopy.Tasks = slices.Clone(task.Tasks)
 	task = &taskCopy
 
+	// The same for the servers: ParseServers sorts them in the task's order
+	// and adds bastions from the SSH config, which the next task would get
+	servers = slices.Clone(servers)
+	for i := range servers {
+		servers[i].Bastions = slices.Clone(servers[i].Bastions)
+	}
+
 	runFlags, setRunFlags := spec.Flags()
 
 	// Create Run struct. The TUI owns the terminal, so a host that needs an

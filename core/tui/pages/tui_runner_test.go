@@ -5,6 +5,7 @@ package pages
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -81,6 +82,13 @@ tasks:
     env:
       VALUE: $(cat "$VALUE_FILE")
     cmd: echo "value $VALUE"
+
+  reverse:
+    spec:
+      order: reverse_inventory
+      # One server at a time, in order
+      forks: 1
+    cmd: echo "order $S_NAME"
 `
 
 // readRunnerTestConfig sets runnerTestConfig as the TUI's config, without the
@@ -257,24 +265,32 @@ func TestRunInViewEvaluatesEnvEachRun(t *testing.T) {
 	}
 }
 
-// runTasksInTestView runs the tasks names on local, as Ctrl-R on the Run page
-// does, and returns the text the view shows
-func runTasksInTestView(t *testing.T, config dao.Config, names ...string) string {
+// runTasksInTestView runs the tasks taskNames on the servers (by default
+// local), as Ctrl-R on the Run page does, and returns the text the view shows
+func runTasksInTestView(t *testing.T, config dao.Config, taskNames []string, serverNames ...string) string {
 	var tasks []dao.Task
-	for _, name := range names {
+	for _, name := range taskNames {
 		task, err := config.GetTask(name)
 		if err != nil {
 			t.Fatal(err)
 		}
 		tasks = append(tasks, *task)
 	}
-	server, err := config.GetServer("local")
-	if err != nil {
-		t.Fatal(err)
+
+	if len(serverNames) == 0 {
+		serverNames = []string{"local"}
+	}
+	var servers []dao.Server
+	for _, name := range serverNames {
+		server, err := config.GetServer(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		servers = append(servers, *server)
 	}
 
 	view := tview.NewTextView().SetDynamicColors(true)
-	runTasksInView(tasks, []dao.Server{*server}, misc.NewThreadSafeWriter(view), views.TSpec{})
+	runTasksInView(tasks, servers, misc.NewThreadSafeWriter(view), views.TSpec{})
 	return view.GetText(true)
 }
 
@@ -282,7 +298,7 @@ func runTasksInTestView(t *testing.T, config dao.Config, names ...string) string
 func TestRunTasksInViewStopsAtFailure(t *testing.T) {
 	config := readRunnerTestConfig(t)
 
-	shown := runTasksInTestView(t, config, "fail", "brackets", "table-spec")
+	shown := runTasksInTestView(t, config, []string{"fail", "brackets", "table-spec"})
 	if !strings.Contains(shown, "before") || strings.Contains(shown, "[ok] done") {
 		t.Errorf("tasks after the failed one run:\n%s", shown)
 	}
@@ -290,8 +306,25 @@ func TestRunTasksInViewStopsAtFailure(t *testing.T) {
 		t.Errorf("output doesn't say which tasks didn't run:\n%s", shown)
 	}
 
-	shown = runTasksInTestView(t, config, "brackets", "fail")
+	shown = runTasksInTestView(t, config, []string{"brackets", "fail"})
 	if !strings.Contains(shown, "[ok] done") || !strings.Contains(shown, "before") || strings.Contains(shown, "didn't run") {
 		t.Errorf("tasks don't all run:\n%s", shown)
+	}
+}
+
+// Each task of a run gets the servers in its own order, not the order the
+// task before left them in
+func TestRunTasksInViewServerOrder(t *testing.T) {
+	config := readRunnerTestConfig(t)
+
+	shown := runTasksInTestView(t, config, []string{"reverse", "reverse"}, "quiet", "loud")
+	var order []string
+	for _, line := range strings.Split(shown, "\n") {
+		if _, name, found := strings.Cut(line, "order "); found {
+			order = append(order, name)
+		}
+	}
+	if want := []string{"loud", "quiet", "loud", "quiet"}; !slices.Equal(order, want) {
+		t.Errorf("servers run in order %v, want %v:\n%s", order, want, shown)
 	}
 }
