@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -26,7 +25,9 @@ type ServerTask struct {
 	j      int
 }
 
-func (run *Run) Table(dryRun bool) (dao.TableOutput, dao.ReportData, error) {
+// Table runs the task and collects the output of its commands for a table.
+// Errors reading a command's output are written to stderr.
+func (run *Run) Table(dryRun bool, stderr io.Writer) (dao.TableOutput, dao.ReportData, error) {
 	task := run.Task
 	servers := run.Servers
 	uServers := run.UnreachableServers
@@ -76,11 +77,11 @@ func (run *Run) Table(dryRun bool) (dao.TableOutput, dao.ReportData, error) {
 	var err error
 	switch task.Spec.Strategy {
 	case "free":
-		err = run.free(data, reportData, dryRun)
+		err = run.free(data, reportData, dryRun, stderr)
 	case "host_pinned":
-		err = run.hostPinned(data, reportData, dryRun)
+		err = run.hostPinned(data, reportData, dryRun, stderr)
 	default:
-		err = run.linear(data, reportData, dryRun)
+		err = run.linear(data, reportData, dryRun, stderr)
 	}
 
 	reportData.Status = make(map[dao.TaskStatus]int, 5)
@@ -122,6 +123,7 @@ func (run *Run) free(
 	data dao.TableOutput,
 	reportData dao.ReportData,
 	dryRun bool,
+	stderr io.Writer,
 ) error {
 	serverLen := len(run.Servers)
 	taskLen := len(run.Task.Tasks)
@@ -199,7 +201,7 @@ func (run *Run) free(
 					}
 				}
 
-				err := run.tableWork(r, r.j, register, data, reportData, dryRun)
+				err := run.tableWork(r, r.j, register, data, reportData, dryRun, stderr)
 				<-waitChan
 				if err != nil {
 					errCh <- err
@@ -226,6 +228,7 @@ func (run *Run) linear(
 	data dao.TableOutput,
 	reportData dao.ReportData,
 	dryRun bool,
+	stderr io.Writer,
 ) error {
 	serverLen := len(run.Servers)
 	taskLen := len(run.Task.Tasks)
@@ -317,7 +320,7 @@ func (run *Run) linear(
 				) {
 					defer wg.Done()
 
-					err := run.tableWork(r, 0, register, data, reportData, dryRun)
+					err := run.tableWork(r, 0, register, data, reportData, dryRun, stderr)
 					<-waitChan
 					if err != nil {
 						errCh <- err
@@ -361,6 +364,7 @@ func (run *Run) hostPinned(
 	data dao.TableOutput,
 	reportData dao.ReportData,
 	dryRun bool,
+	stderr io.Writer,
 ) error {
 	serverLen := len(run.Servers)
 	taskLen := len(run.Task.Tasks)
@@ -440,7 +444,7 @@ func (run *Run) hostPinned(
 						}
 					}
 
-					err := run.tableWork(j, 0, register[j.Server.Name], data, reportData, dryRun)
+					err := run.tableWork(j, 0, register[j.Server.Name], data, reportData, dryRun, stderr)
 					<-waitChan
 					if err != nil {
 						errCh <- err
@@ -472,6 +476,7 @@ func (run *Run) tableWork(
 	data dao.TableOutput,
 	reportData dao.ReportData,
 	dryRun bool,
+	stderr io.Writer,
 ) error {
 	var wg sync.WaitGroup
 
@@ -506,7 +511,7 @@ func (run *Run) tableWork(
 	}
 
 	start := time.Now()
-	out, stdout, stderr, err := runTableCmd(si, t, &wg)
+	out, stdoutStr, stderrStr, err := runTableCmd(si, t, &wg, stderr)
 	reportData.Tasks[r.i].Rows[r.j].Duration = time.Since(start)
 
 	// With no table printed, record every start failure, also ones that are
@@ -534,21 +539,21 @@ func (run *Run) tableWork(
 		var startErr *StartError
 		switch {
 		case r.Task.Spec.Print == "stdout" && !errors.As(err, &startErr):
-			data.Rows[t.rIndex].Columns[t.cIndex] = stdout
+			data.Rows[t.rIndex].Columns[t.cIndex] = stdoutStr
 		case r.Task.Spec.Print == "stdout":
 			// Always show why a command didn't start, as it has no other output
-			data.Rows[t.rIndex].Columns[t.cIndex] = withErr(stdout, err)
+			data.Rows[t.rIndex].Columns[t.cIndex] = withErr(stdoutStr, err)
 		case r.Task.Spec.Print == "stderr":
-			data.Rows[t.rIndex].Columns[t.cIndex] = withErr(stderr, err)
+			data.Rows[t.rIndex].Columns[t.cIndex] = withErr(stderrStr, err)
 		default:
 			data.Rows[t.rIndex].Columns[t.cIndex] = withErr(out, err)
 		}
 	} else {
 		switch r.Task.Spec.Print {
 		case "stdout":
-			data.Rows[t.rIndex].Columns[t.cIndex] = stdout
+			data.Rows[t.rIndex].Columns[t.cIndex] = stdoutStr
 		case "stderr":
-			data.Rows[t.rIndex].Columns[t.cIndex] = stderr
+			data.Rows[t.rIndex].Columns[t.cIndex] = stderrStr
 		default:
 			data.Rows[t.rIndex].Columns[t.cIndex] = strings.TrimSuffix(out, "\n")
 		}
@@ -560,8 +565,8 @@ func (run *Run) tableWork(
 	if r.Cmd.Register != "" {
 		run.registerMu.Lock()
 		register[r.Cmd.Register] = strings.TrimSuffix(out, "\n")
-		register[r.Cmd.Register+"_stdout"] = stdout
-		register[r.Cmd.Register+"_stderr"] = stderr
+		register[r.Cmd.Register+"_stdout"] = stdoutStr
+		register[r.Cmd.Register+"_stderr"] = stderrStr
 		register[r.Cmd.Register+"_rc"] = fmt.Sprint(reportData.Tasks[t.rIndex].Rows[r.j].ReturnCode)
 		if err != nil {
 			register[r.Cmd.Register+"_failed"] = "true"
@@ -592,7 +597,7 @@ func (run *Run) tableWork(
 	return nil
 }
 
-func runTableCmd(i int, t TaskContext, wg *sync.WaitGroup) (string, string, string, error) {
+func runTableCmd(i int, t TaskContext, wg *sync.WaitGroup, stderr io.Writer) (string, string, string, error) {
 	buf := new(bytes.Buffer)
 	bufOut := new(bytes.Buffer)
 	bufErr := new(bytes.Buffer)
@@ -621,7 +626,7 @@ func runTableCmd(i int, t TaskContext, wg *sync.WaitGroup) (string, string, stri
 		_, err = io.Copy(mw, client.Stdout(i))
 
 		if err != nil && err != io.EOF {
-			fmt.Fprintf(os.Stderr, "%v", err)
+			_, _ = fmt.Fprintf(stderr, "%v", err)
 		}
 	}
 	wg.Add(1)
@@ -633,7 +638,7 @@ func runTableCmd(i int, t TaskContext, wg *sync.WaitGroup) (string, string, stri
 		mw := io.MultiWriter(buf, bufErr)
 		_, err = io.Copy(mw, client.Stderr(i))
 		if err != nil && err != io.EOF {
-			fmt.Fprintf(os.Stderr, "%v", err)
+			_, _ = fmt.Fprintf(stderr, "%v", err)
 		}
 	}
 	wg.Add(1)

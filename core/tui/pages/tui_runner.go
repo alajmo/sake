@@ -134,7 +134,7 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 	if spec.Output == "table" {
 		// Table output
 		var data dao.TableOutput
-		data, _, runErr = runner.Table(false)
+		data, _, runErr = runner.Table(false, writer)
 
 		// Format table output for TUI
 		if len(data.Headers) > 0 && len(data.Rows) > 0 {

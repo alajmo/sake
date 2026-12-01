@@ -223,7 +223,7 @@ func (run *Run) RunTask(
 			spinner.Start(" Running", 500)
 		}
 
-		data, reportData, derr := run.Table(runFlags.DryRun)
+		data, reportData, derr := run.Table(runFlags.DryRun, os.Stderr)
 		options := print.PrintTableOptions{
 			Theme:            task.Theme,
 			OmitEmptyRows:    task.Spec.OmitEmptyRows,
