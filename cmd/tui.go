@@ -6,6 +6,7 @@ import (
 	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
 	"github.com/alajmo/sake/core/tui"
+	"github.com/alajmo/sake/core/tui/views"
 )
 
 func tuiCmd(config *dao.Config, configErr *error) *cobra.Command {
@@ -39,6 +40,7 @@ a task on the server with ` + "`sake run`" + ` first.`,
 				SSHConfigPath:  sshConfigPath,
 				NoColor:        noColor,
 			}
+			views.Version = version
 			tui.RunTui(config, options, reload)
 		},
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {

@@ -8,7 +8,8 @@ import (
 	"github.com/rivo/tview"
 )
 
-var Version = "v0.15.1"
+// Version is sake's version, shown in the help, which cmd sets
+var Version = "dev"
 
 func ShowHelpModal() {
 	t, table := createShortcutsTable()
