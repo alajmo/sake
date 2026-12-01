@@ -106,13 +106,8 @@ func (t *TTree) Create() {
 	t.Tree.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		switch event.Key() {
 		case tcell.KeyEnter:
-			if t.SelectEnabled {
-				node := t.Tree.GetCurrentNode()
-				ref := node.GetReference()
-				if ref != nil {
-					name := ref.(string)
-					t.ToggleSelectNode(name)
-				}
+			if id := t.currentID(); t.SelectEnabled && id != "" {
+				t.ToggleSelectNode(id)
 			}
 			return nil
 		case tcell.KeyCtrlD:
@@ -158,13 +153,8 @@ func (t *TTree) Create() {
 		case tcell.KeyRune:
 			switch event.Rune() {
 			case ' ': // Toggle item (space)
-				if t.SelectEnabled {
-					node := t.Tree.GetCurrentNode()
-					ref := node.GetReference()
-					if ref != nil {
-						name := ref.(string)
-						t.ToggleSelectNode(name)
-					}
+				if id := t.currentID(); t.SelectEnabled && id != "" {
+					t.ToggleSelectNode(id)
 				}
 				return nil
 			case 'a': // Select all
@@ -185,30 +175,21 @@ func (t *TTree) Create() {
 				*t.FilterValue = ""
 				return nil
 			case 'o': // Edit in editor
-				item := tree.GetCurrentNode()
-				ref := item.GetReference()
-				if ref != nil {
-					name := ref.(string)
-					t.EditNode(name)
+				if id := t.currentID(); id != "" {
+					t.EditNode(id)
 				}
 				return nil
 			case 'd': // Toggle description modal
 				if CloseDescribeModal() {
 					return nil
 				}
-				item := tree.GetCurrentNode()
-				ref := item.GetReference()
-				if ref != nil {
-					name := ref.(string)
-					t.DescribeNode(name)
+				if id := t.currentID(); id != "" {
+					t.DescribeNode(id)
 				}
 				return nil
 			case 'S': // SSH into server (Shift+S)
-				item := tree.GetCurrentNode()
-				ref := item.GetReference()
-				if ref != nil {
-					name := ref.(string)
-					t.SSHNode(name)
+				if id := t.currentID(); id != "" {
+					t.SSHNode(id)
 				}
 				return nil
 			case 'g': // Top
@@ -503,6 +484,17 @@ func (t *TTree) setNodeSelect(node *TNode) {
 			childNode.TreeNode.SetText(displayName)
 		}
 	}
+}
+
+// currentID returns the ID of the current node, or "" if there's none, as when
+// the filter hides every node, or the node has no ID
+func (t *TTree) currentID() string {
+	node := t.Tree.GetCurrentNode()
+	if node == nil {
+		return ""
+	}
+	id, _ := node.GetReference().(string)
+	return id
 }
 
 func (t *TTree) FocusFirst() {
