@@ -1,7 +1,6 @@
 package pages
 
 import (
-	"io"
 	"sync/atomic"
 
 	"github.com/gdamore/tcell/v2"
@@ -275,13 +274,16 @@ func (e *TExecPage) execCommand() {
 	writer := e.outputView.GetWriter()
 
 	// Snapshot the spec on the event loop so the options modal toggling its
-	// fields mid-run cannot race with the run goroutine reading them.
+	// fields mid-run cannot race with the run goroutine reading them. The same
+	// for the config, which a reload replaces.
 	specSnapshot := *e.spec
+	config := misc.Config
+	task := commandTask(command)
 
-	// Run command
+	// Run command, its errors are shown in the output
 	go func() {
 		defer e.running.Store(false)
-		e.runCommand(command, selectedServers, writer, specSnapshot)
+		_ = runInView(config, task, selectedServers, writer, specSnapshot)
 		misc.App.QueueUpdateDraw(func() {})
 	}()
 }
@@ -355,9 +357,9 @@ func (e *TExecPage) describeServer() {
 	components.OpenTextModal("describe-modal", description, fullServer.Name)
 }
 
-func (e *TExecPage) runCommand(command string, servers []dao.Server, writer io.Writer, spec views.TSpec) {
-	// Create a task for the command
-	task := &dao.Task{
+// commandTask returns the task that runs command, read on the event loop
+func commandTask(command string) *dao.Task {
+	return &dao.Task{
 		Name: "exec",
 		Tasks: []dao.TaskCmd{
 			{
@@ -369,7 +371,4 @@ func (e *TExecPage) runCommand(command string, servers []dao.Server, writer io.W
 		Spec:  views.DefaultSpec(),
 		Theme: dao.DEFAULT_THEME,
 	}
-
-	// The run's errors are shown in the output
-	_ = runInView(task, servers, writer, spec)
 }

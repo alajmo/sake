@@ -17,9 +17,9 @@ import (
 
 // runTasksInView runs tasks one after another, like `sake run`, and stops at
 // the first one that fails
-func runTasksInView(tasks []dao.Task, servers []dao.Server, writer io.Writer, spec views.TSpec) {
+func runTasksInView(config *dao.Config, tasks []dao.Task, servers []dao.Server, writer io.Writer, spec views.TSpec) {
 	for i := range tasks {
-		if err := runInView(&tasks[i], servers, writer, spec); err == nil {
+		if err := runInView(config, &tasks[i], servers, writer, spec); err == nil {
 			continue
 		}
 
@@ -39,8 +39,10 @@ func runTasksInView(tasks []dao.Task, servers []dao.Server, writer io.Writer, sp
 // Options view override the task's spec, as flags do. Messages are written in
 // the view's markup, command output is escaped so it's shown as is. It returns
 // an error when `sake run` would, which stops a run of several tasks.
-func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec views.TSpec) error {
-	config := misc.Config
+//
+// config is read on the event loop when the run starts, as a reload replaces
+// misc.Config while the run goes on.
+func runInView(config *dao.Config, task *dao.Task, servers []dao.Server, writer io.Writer, spec views.TSpec) error {
 	output := misc.NewEscapeWriter(writer)
 
 	// Run a copy of the task: ParseTask writes the evaluated env into the

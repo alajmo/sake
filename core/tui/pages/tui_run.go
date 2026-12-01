@@ -356,13 +356,15 @@ func (r *TRunPage) runTasks() {
 	writer := r.outputView.GetWriter()
 
 	// Snapshot the spec on the event loop so the options modal toggling its
-	// fields mid-run cannot race with the run goroutine reading them.
+	// fields mid-run cannot race with the run goroutine reading them. The same
+	// for the config, which a reload replaces.
 	specSnapshot := *r.spec
+	config := misc.Config
 
 	// Run each task
 	go func() {
 		defer r.running.Store(false)
-		runTasksInView(selectedTasks, selectedServers, writer, specSnapshot)
+		runTasksInView(config, selectedTasks, selectedServers, writer, specSnapshot)
 		misc.App.QueueUpdateDraw(func() {})
 	}()
 }

@@ -17,6 +17,9 @@ import (
 )
 
 const runnerTestConfig = `
+env:
+  WHICH: loaded
+
 # Without auth, sake reads the user's ~/.ssh/id_rsa
 servers:
   local:
@@ -83,6 +86,9 @@ tasks:
       VALUE: $(cat "$VALUE_FILE")
     cmd: echo "value $VALUE"
 
+  which-config:
+    cmd: echo "config $WHICH"
+
   reverse:
     spec:
       order: reverse_inventory
@@ -144,7 +150,7 @@ func runInTestView(t *testing.T, config dao.Config, name string, spec views.TSpe
 
 	view := tview.NewTextView().SetDynamicColors(true)
 	// The tests check what the view shows, errors included
-	_ = runInView(task, servers, misc.NewThreadSafeWriter(view), spec)
+	_ = runInView(&config, task, servers, misc.NewThreadSafeWriter(view), spec)
 	return view.GetText(true)
 }
 
@@ -290,7 +296,7 @@ func runTasksInTestView(t *testing.T, config dao.Config, taskNames []string, ser
 	}
 
 	view := tview.NewTextView().SetDynamicColors(true)
-	runTasksInView(tasks, servers, misc.NewThreadSafeWriter(view), views.TSpec{})
+	runTasksInView(&config, tasks, servers, misc.NewThreadSafeWriter(view), views.TSpec{})
 	return view.GetText(true)
 }
 
@@ -326,5 +332,18 @@ func TestRunTasksInViewServerOrder(t *testing.T) {
 	}
 	if want := []string{"loud", "quiet", "loud", "quiet"}; !slices.Equal(order, want) {
 		t.Errorf("servers run in order %v, want %v:\n%s", order, want, shown)
+	}
+}
+
+// A run uses the config it started with, also when a reload replaces the
+// TUI's config while it goes on
+func TestRunTasksInViewUsesRunConfig(t *testing.T) {
+	config := readRunnerTestConfig(t)
+	reloaded := config
+	reloaded.Envs = []string{"WHICH=reloaded"}
+	misc.Config = &reloaded
+
+	if shown := runTasksInTestView(t, config, []string{"which-config"}); !strings.Contains(shown, "config loaded") {
+		t.Errorf("run doesn't use its config:\n%s", shown)
 	}
 }
