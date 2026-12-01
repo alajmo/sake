@@ -347,3 +347,36 @@ func TestRunTasksInViewUsesRunConfig(t *testing.T) {
 		t.Errorf("run doesn't use its config:\n%s", shown)
 	}
 }
+
+// Table columns line up with colored output, and a cut colored cell doesn't
+// color the rest of the table
+func TestWriteTableOutputColors(t *testing.T) {
+	data := dao.TableOutput{
+		Headers: []string{"server", "out", "next"},
+		Rows: []dao.Row{
+			{Columns: []string{"a", "\x1b[31mred\x1b[0m", "x"}},
+			{Columns: []string{"b", "plain", "y"}},
+			{Columns: []string{"c", "\x1b[32m" + strings.Repeat("g", 70), "z"}},
+			{Columns: []string{"d", "after", "w"}},
+		},
+	}
+	view := tview.NewTextView().SetDynamicColors(true)
+	writeTableOutput(misc.NewThreadSafeWriter(view), data)
+
+	lines := strings.Split(view.GetText(true), "\n")
+	column := strings.Index(lines[2], " x ")
+	for i, value := range []string{"y", "z", "w"} {
+		if strings.Index(lines[3+i], " "+value+" ") != column {
+			t.Errorf("columns don't line up:\n%s", strings.Join(lines, "\n"))
+			break
+		}
+	}
+
+	// The cut cell is shown without its color, which would stay on for the
+	// rows after it
+	for _, line := range strings.Split(view.GetText(false), "\n") {
+		if strings.Contains(line, "ggg") && line != lines[4] {
+			t.Errorf("the cut colored cell keeps its color: %q", line)
+		}
+	}
+}

@@ -242,9 +242,7 @@ func omitEmpty(data dao.TableOutput, rows bool, columns bool) dao.TableOutput {
 
 // writeTableOutput formats table data for TUI display
 func writeTableOutput(writer io.Writer, data dao.TableOutput) {
-	// Calculate column widths
-	// Widths are measured in runes to match fmt's %-*s padding (also rune-based);
-	// using len() (bytes) would over-count multi-byte text and misalign columns.
+	// Calculate column widths, in runes of the text shown, as cellLine pads
 	colWidths := make([]int, len(data.Headers))
 	for i, header := range data.Headers {
 		colWidths[i] = utf8.RuneCountInString(header)
@@ -255,7 +253,7 @@ func writeTableOutput(writer io.Writer, data dao.TableOutput) {
 				// Handle multi-line output - use first line for width calc
 				lines := splitLines(col)
 				for _, line := range lines {
-					if w := utf8.RuneCountInString(line); w > colWidths[i] {
+					if w := utf8.RuneCountInString(core.Strip(line)); w > colWidths[i] {
 						colWidths[i] = w
 					}
 				}
@@ -307,20 +305,32 @@ func writeTableOutput(writer io.Writer, data dao.TableOutput) {
 				if lineIdx < len(rowLines[i]) {
 					cellContent = rowLines[i][lineIdx]
 				}
-				// Truncate if too long (rune-aware so we never cut mid-rune)
-				if utf8.RuneCountInString(cellContent) > colWidths[i] {
-					r := []rune(cellContent)
-					if colWidths[i] > 3 {
-						cellContent = string(r[:colWidths[i]-3]) + "..."
-					} else {
-						cellContent = string(r[:colWidths[i]])
-					}
-				}
-				_, _ = fmt.Fprintf(rows, "%-*s  ", colWidths[i], cellContent)
+				_, _ = fmt.Fprintf(rows, "%s  ", cellLine(cellContent, colWidths[i]))
 			}
 			_, _ = fmt.Fprintf(rows, "\n")
 		}
 	}
+}
+
+// cellLine returns line padded to width, measured on the text it shows, so
+// ANSI escape sequences don't count. A colored line gets a reset, so that its
+// colors end in its cell, and a line that's too long is cut, without colors.
+func cellLine(line string, width int) string {
+	shown := core.Strip(line)
+	n := utf8.RuneCountInString(shown)
+	switch {
+	case n > width:
+		r := []rune(shown)
+		if width > 3 {
+			line = string(r[:width-3]) + "..."
+		} else {
+			line = string(r[:width])
+		}
+		n = width
+	case shown != line:
+		line += "\x1b[0m"
+	}
+	return line + strings.Repeat(" ", width-n)
 }
 
 func splitLines(s string) []string {
