@@ -1,4 +1,4 @@
-.TH "SAKE" "1" "2026-12-01T10:27:31CET" "v0.16.0" "Sake Manual" "sake"
+.TH "SAKE" "1" "2026-12-01T19:13:27CET" "v0.16.0" "Sake Manual" "sake"
 .SH NAME
 sake - sake is a task runner for local and remote hosts
 
@@ -507,6 +507,15 @@ set ssh password for all servers
 .TP
 .B tui [flags]
 Open an interactive terminal user interface for browsing servers, tasks, and executing commands.
+
+Tasks run with their own spec. The options view (Ctrl-o) shows the spec of
+the first selected task, and the options you change in it apply to every task
+you run, as flags do with `sake run`. A run takes the selected tasks and
+servers that the filters show.
+
+Runs don't ask questions: a server with an unknown host key, or an identity
+file that needs a passphrase, is unreachable. Add the key to ssh-agent, or run
+a task on the server with `sake run` first.
 
 
 .B Available Options:
