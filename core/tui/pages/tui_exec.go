@@ -167,8 +167,8 @@ func CreateExecPage(
 			e.outputView.Clear()
 			return nil
 		case tcell.KeyRune:
-			// Allow typing in command area
-			if misc.App.GetFocus() == e.commandArea {
+			// Allow typing in the command area and filters
+			if misc.IsTyping() {
 				return event
 			}
 			switch event.Rune() {

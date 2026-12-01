@@ -78,6 +78,9 @@ func CreateServersPage(
 			misc.ServersLastFocus = nextPrimitive
 			return nil
 		case tcell.KeyRune:
+			if misc.IsTyping() {
+				return event
+			}
 			switch event.Rune() {
 			case 'C': // Clear filters
 				p.serverData.Emitter.PublishAndWait(misc.Event{Name: "remove_tag_filter", Data: ""})

@@ -122,7 +122,7 @@ func CreateRunPage(
 			r.outputView.Clear()
 			return nil
 		case tcell.KeyRune:
-			if _, ok := misc.App.GetFocus().(*tview.InputField); ok {
+			if misc.IsTyping() {
 				return event
 			}
 			name, _ := pages.GetFrontPage()

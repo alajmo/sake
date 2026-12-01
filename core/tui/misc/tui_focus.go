@@ -5,6 +5,17 @@ import (
 	"github.com/rivo/tview"
 )
 
+// IsTyping reports whether the focus is on a text input, such as a filter,
+// where keys are text, not shortcuts
+func IsTyping() bool {
+	switch App.GetFocus().(type) {
+	case *tview.InputField, *tview.TextArea:
+		return true
+	default:
+		return false
+	}
+}
+
 type TItem struct {
 	Primitive tview.Primitive
 	Box       *tview.Box

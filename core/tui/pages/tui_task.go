@@ -64,6 +64,9 @@ func CreateTasksPage(tasks []dao.Task) *tview.Flex {
 			misc.TasksLastFocus = nextPrimitive
 			return nil
 		case tcell.KeyRune:
+			if misc.IsTyping() {
+				return event
+			}
 			switch event.Rune() {
 			case 'C': // Clear filters
 				taskData.Emitter.PublishAndWait(misc.Event{Name: "remove_task_filter", Data: ""})
