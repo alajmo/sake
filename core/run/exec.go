@@ -426,25 +426,33 @@ func (run *Run) SetClients(
 		signers.fingerprints[fp] = s
 	}
 
-	// With NoPrompt, a server whose identity file needs a passphrase is
-	// unreachable, and the others still run
+	// With NoPrompt, a server whose identity file needs a passphrase connects
+	// with the ssh-agent's keys, as the key may be there (it's only matched by
+	// the .pub file next to it). Without agent keys it's unreachable, and the
+	// other servers still run.
 	var noSigner []ErrConnect
 	skipRemote := make(map[string]bool)
+	passphraseErrs := make(map[string]error)
 	for _, server := range run.Servers {
 		err := populateSigners(server, &signers, run.NoPrompt)
 		var passErr *PassphraseError
 		if errors.As(err, &passErr) {
 			// A local server doesn't use the key
-			if !server.Local {
-				skipRemote[server.Name] = true
-				noSigner = append(noSigner, ErrConnect{
-					Name:   server.Name,
-					User:   server.User,
-					Host:   server.Host,
-					Port:   server.Port,
-					Reason: err.Error(),
-				})
+			if server.Local {
+				continue
 			}
+			if len(signers.agentSigners) > 0 {
+				passphraseErrs[server.Name] = err
+				continue
+			}
+			skipRemote[server.Name] = true
+			noSigner = append(noSigner, ErrConnect{
+				Name:   server.Name,
+				User:   server.User,
+				Host:   server.Host,
+				Port:   server.Port,
+				Reason: err.Error(),
+			})
 			continue
 		}
 		if err != nil {
@@ -483,6 +491,10 @@ func (run *Run) SetClients(
 
 	unreachable := noSigner
 	for err := range errCh {
+		// The agent's keys didn't work, the key that needs a passphrase may have
+		if passErr, ok := passphraseErrs[err.Name]; ok {
+			err.Reason = fmt.Sprintf("%s; %s", err.Reason, passErr)
+		}
 		unreachable = append(unreachable, err)
 	}
 

@@ -1,9 +1,11 @@
 package run
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -12,14 +14,15 @@ import (
 	"testing"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
 
 	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
 )
 
 // writeKey writes a new private key, encrypted if passphrase isn't empty, and
-// returns its path and public key
-func writeKey(t *testing.T, passphrase string) (string, ssh.PublicKey) {
+// returns its path, public key and private key
+func writeKey(t *testing.T, passphrase string) (string, ssh.PublicKey, ed25519.PrivateKey) {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -45,7 +48,84 @@ func writeKey(t *testing.T, passphrase string) (string, ssh.PublicKey) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return path, sshPub
+	return path, sshPub, priv
+}
+
+// startAgent serves an ssh-agent with keys, at SSH_AUTH_SOCK
+func startAgent(t *testing.T, keys ...ed25519.PrivateKey) {
+	t.Helper()
+	keyring := agent.NewKeyring()
+	for _, key := range keys {
+		if err := keyring.Add(agent.AddedKey{PrivateKey: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	sock := filepath.Join(t.TempDir(), "agent.sock")
+	listener, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() { _ = agent.ServeAgent(keyring, conn) }()
+		}
+	}()
+	t.Setenv("SSH_AUTH_SOCK", sock)
+}
+
+// startSSHServer serves SSH on localhost, accepting only the key authorized,
+// and returns its port
+func startSSHServer(t *testing.T, authorized ssh.PublicKey) uint16 {
+	t.Helper()
+	_, hostKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostSigner, err := ssh.NewSignerFromKey(hostKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := &ssh.ServerConfig{
+		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if bytes.Equal(key.Marshal(), authorized.Marshal()) {
+				return nil, nil
+			}
+			return nil, errors.New("unknown key")
+		},
+	}
+	config.AddHostKey(hostSigner)
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				_, chans, reqs, err := ssh.NewServerConn(conn, config)
+				if err != nil {
+					_ = conn.Close()
+					return
+				}
+				go ssh.DiscardRequests(reqs)
+				for ch := range chans {
+					_ = ch.Reject(ssh.Prohibited, "no sessions")
+				}
+			}()
+		}
+	}()
+	return uint16(listener.Addr().(*net.TCPAddr).Port)
 }
 
 // Without a prompt, a known host passes, and an unknown host fails without
@@ -55,8 +135,8 @@ func TestVerifyHostNoPrompt(t *testing.T) {
 	if err := os.WriteFile(knownHosts, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, knownKey := writeKey(t, "")
-	_, unknownKey := writeKey(t, "")
+	_, knownKey, _ := writeKey(t, "")
+	_, unknownKey, _ := writeKey(t, "")
 	if err := AddKnownHost("192.0.2.1:22", knownKey, knownHosts); err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +174,7 @@ func TestSetClientsNoPromptPassphrase(t *testing.T) {
 	if err := os.Unsetenv("SSH_AUTH_SOCK"); err != nil {
 		t.Fatal(err)
 	}
-	identity, _ := writeKey(t, "secret")
+	identity, _, _ := writeKey(t, "secret")
 
 	servers := []dao.Server{
 		{Name: "local", Host: "localhost", Local: true, IdentityFile: &identity},
@@ -114,5 +194,36 @@ func TestSetClientsNoPromptPassphrase(t *testing.T) {
 	}
 	if _, ok := runner.LocalClients["local"]; !ok {
 		t.Error("local server has no client")
+	}
+}
+
+// Without a prompt, a server whose identity file needs a passphrase connects
+// with the ssh-agent's keys, as the key may be there without its .pub file.
+// If they don't work, the reason also names the key.
+func TestSetClientsNoPromptPassphraseWithAgent(t *testing.T) {
+	inAgent, inAgentPub, inAgentPriv := writeKey(t, "secret")
+	notInAgent, notInAgentPub, _ := writeKey(t, "secret")
+	startAgent(t, inAgentPriv)
+
+	servers := []dao.Server{
+		{Name: "in-agent", Host: "127.0.0.1", Port: startSSHServer(t, inAgentPub), User: "test", IdentityFile: &inAgent},
+		{Name: "not-in-agent", Host: "127.0.0.1", Port: startSSHServer(t, notInAgentPub), User: "test", IdentityFile: &notInAgent},
+	}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	runner := &Run{Servers: servers, Task: task, Config: dao.Config{DefaultTimeout: 5, DisableVerifyHost: true}, NoPrompt: true}
+
+	numClients := len(servers) * 2
+	unreachable, err := runner.SetClients(task, &core.RunFlags{}, numClients, make(chan Client, numClients), make(chan ErrConnect, numClients))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(runner.CleanupClients)
+
+	if _, ok := runner.RemoteClients["in-agent"]; !ok {
+		t.Errorf("in-agent doesn't connect with the agent's key, unreachable servers are %+v", unreachable)
+	}
+	if len(unreachable) != 1 || unreachable[0].Name != "not-in-agent" ||
+		!strings.Contains(unreachable[0].Reason, "unable to authenticate") || !strings.Contains(unreachable[0].Reason, "needs a passphrase") {
+		t.Errorf("unreachable servers are %+v, want not-in-agent, which can't authenticate and needs a passphrase", unreachable)
 	}
 }
