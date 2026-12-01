@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/rivo/tview"
+	"github.com/rivo/uniseg"
 
 	"github.com/alajmo/sake/core/dao"
 	"github.com/alajmo/sake/core/tui/misc"
@@ -377,6 +378,32 @@ func TestWriteTableOutputColors(t *testing.T) {
 	for _, line := range strings.Split(view.GetText(false), "\n") {
 		if strings.Contains(line, "ggg") && line != lines[4] {
 			t.Errorf("the cut colored cell keeps its color: %q", line)
+		}
+	}
+}
+
+// Table columns line up with wide characters and headers longer than a
+// column's width, measured in screen columns
+func TestWriteTableOutputWidths(t *testing.T) {
+	data := dao.TableOutput{
+		Headers: []string{"server", strings.Repeat("h", 70), "next"},
+		Rows: []dao.Row{
+			{Columns: []string{"a", "日本語", "x"}},
+			{Columns: []string{"b", "abc 😀", "y"}},
+		},
+	}
+	view := tview.NewTextView().SetDynamicColors(true)
+	writeTableOutput(misc.NewThreadSafeWriter(view), data)
+
+	lines := strings.Split(view.GetText(true), "\n")
+	// The screen column where value starts in line
+	column := func(line, value string) int {
+		return uniseg.StringWidth(line[:strings.Index(line, " "+value)+1])
+	}
+	want := column(lines[0], "next")
+	for i, value := range []string{"x", "y"} {
+		if got := column(lines[2+i], value); got != want {
+			t.Errorf("columns don't line up, %s is at column %d, want %d:\n%s", value, got, want, strings.Join(lines, "\n"))
 		}
 	}
 }

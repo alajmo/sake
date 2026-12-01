@@ -6,7 +6,8 @@ import (
 	"io"
 	"slices"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/rivo/uniseg"
 
 	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
@@ -247,10 +248,11 @@ func omitEmpty(data dao.TableOutput, rows bool, columns bool) dao.TableOutput {
 
 // writeTableOutput formats table data for TUI display
 func writeTableOutput(writer io.Writer, data dao.TableOutput) {
-	// Calculate column widths, in runes of the text shown, as cellLine pads
+	// Calculate column widths, in screen columns of the text shown, as
+	// cellLine pads
 	colWidths := make([]int, len(data.Headers))
 	for i, header := range data.Headers {
-		colWidths[i] = utf8.RuneCountInString(header)
+		colWidths[i] = uniseg.StringWidth(header)
 	}
 	for _, row := range data.Rows {
 		for i, col := range row.Columns {
@@ -258,7 +260,7 @@ func writeTableOutput(writer io.Writer, data dao.TableOutput) {
 				// Handle multi-line output - use first line for width calc
 				lines := splitLines(col)
 				for _, line := range lines {
-					if w := utf8.RuneCountInString(core.Strip(line)); w > colWidths[i] {
+					if w := uniseg.StringWidth(core.Strip(line)); w > colWidths[i] {
 						colWidths[i] = w
 					}
 				}
@@ -277,7 +279,7 @@ func writeTableOutput(writer io.Writer, data dao.TableOutput) {
 	// Print header, in the view's markup
 	var header strings.Builder
 	for i, name := range data.Headers {
-		_, _ = fmt.Fprintf(&header, "%-*s  ", colWidths[i], name)
+		header.WriteString(cellLine(name, colWidths[i]) + "  ")
 	}
 	_, _ = fmt.Fprintf(writer, "[#d787ff::b]%s[-:-:-]\n", misc.Escape(header.String()))
 
@@ -317,25 +319,43 @@ func writeTableOutput(writer io.Writer, data dao.TableOutput) {
 	}
 }
 
-// cellLine returns line padded to width, measured on the text it shows, so
-// ANSI escape sequences don't count. A colored line gets a reset, so that its
-// colors end in its cell, and a line that's too long is cut, without colors.
+// cellLine returns line padded to width screen columns, measured on the text
+// it shows, so ANSI escape sequences don't count and wide characters count
+// twice. A colored line gets a reset, so that its colors end in its cell, and
+// a line that's too long is cut, without colors.
 func cellLine(line string, width int) string {
 	shown := core.Strip(line)
-	n := utf8.RuneCountInString(shown)
+	n := uniseg.StringWidth(shown)
 	switch {
 	case n > width:
-		r := []rune(shown)
-		if width > 3 {
-			line = string(r[:width-3]) + "..."
-		} else {
-			line = string(r[:width])
-		}
-		n = width
+		line, n = cutToWidth(shown, width)
 	case shown != line:
 		line += "\x1b[0m"
 	}
 	return line + strings.Repeat(" ", width-n)
+}
+
+// cutToWidth cuts s to at most width screen columns, ending it with "..." if
+// there's room, and returns it with its width
+func cutToWidth(s string, width int) (string, int) {
+	suffix := ""
+	if width > 3 {
+		suffix = "..."
+		width -= len(suffix)
+	}
+
+	var b strings.Builder
+	n := 0
+	graphemes := uniseg.NewGraphemes(s)
+	for graphemes.Next() {
+		w := graphemes.Width()
+		if n+w > width {
+			break
+		}
+		b.WriteString(graphemes.Str())
+		n += w
+	}
+	return b.String() + suffix, n + len(suffix)
 }
 
 func splitLines(s string) []string {
