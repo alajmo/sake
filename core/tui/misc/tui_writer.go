@@ -4,7 +4,6 @@ import (
 	"io"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -23,9 +22,8 @@ const writerDrawInterval = 100 * time.Millisecond
 // as output arrives. This keeps core a plain io.Writer while output still
 // streams live instead of appearing only after the run completes.
 type ThreadSafeWriter struct {
-	writer        io.Writer
-	mutex         sync.Mutex
-	drawScheduled atomic.Bool
+	writer io.Writer
+	mutex  sync.Mutex
 }
 
 // NewThreadSafeWriter creates a new thread-safe writer for tview
@@ -41,26 +39,49 @@ func (w *ThreadSafeWriter) Write(p []byte) (n int, err error) {
 	n, err = w.writer.Write(p)
 	w.mutex.Unlock()
 
-	w.scheduleDraw()
+	requestDraw()
 	return n, err
 }
 
-// scheduleDraw coalesces repaints: the first write in an interval arms a timer,
-// writes within the interval are dropped, and the timer repaints the whole
-// accumulated buffer. drawScheduled is cleared before App.Draw() so writes that
-// arrive during the draw schedule the next one (no lost trailing output).
-// App.Draw() routes through the event loop, so it is safe from the run goroutine.
-func (w *ThreadSafeWriter) scheduleDraw() {
-	if !w.drawScheduled.CompareAndSwap(false, true) {
-		return
-	}
+// drawRequests holds a request to repaint, which requestDraw adds and drawer
+// takes. Requests made while one is waiting are the same request.
+var drawRequests = make(chan struct{}, 1)
 
-	time.AfterFunc(writerDrawInterval, func() {
-		w.drawScheduled.Store(false)
-		if App != nil {
-			App.Draw()
-		}
-	})
+var startDrawer sync.Once
+
+// requestDraw asks for a repaint, at most one per writerDrawInterval. One
+// goroutine draws, so a draw that blocks (App.Draw waits for the event loop,
+// which waits while the TUI is suspended in $EDITOR or ssh) doesn't pile up
+// goroutines. A request made while a draw is going on gets its own draw, so
+// the last output is shown.
+func requestDraw() {
+	startDrawer.Do(func() { go drawer(drawRequests, writerDrawInterval, drawApp) })
+	request(drawRequests)
+}
+
+// request adds a request to requests, unless one is waiting
+func request(requests chan struct{}) {
+	select {
+	case requests <- struct{}{}:
+	default:
+	}
+}
+
+// drawer calls draw for each request, after interval so that the writes of
+// an interval share a draw
+func drawer(requests <-chan struct{}, interval time.Duration, draw func()) {
+	for range requests {
+		time.Sleep(interval)
+		draw()
+	}
+}
+
+// drawApp repaints the TUI. App.Draw goes through the event loop, so it's
+// safe from any goroutine.
+func drawApp() {
+	if App != nil {
+		App.Draw()
+	}
 }
 
 // Where EscapeWriter is in an ANSI escape sequence, as in tview's ANSIWriter

@@ -2,9 +2,12 @@ package misc
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/rivo/tview"
 )
@@ -106,6 +109,39 @@ func TestEscapeWriterConcurrentWrites(t *testing.T) {
 			if !strings.Contains(shown, want) {
 				t.Fatalf("%q isn't shown", want)
 			}
+		}
+	}
+}
+
+// While a draw blocks (the TUI suspended in $EDITOR or ssh), draw requests
+// don't add goroutines, and the last request is drawn once it's done
+func TestDrawerWithBlockedDraw(t *testing.T) {
+	requests := make(chan struct{}, 1)
+	unblock := make(chan struct{})
+	var draws atomic.Int32
+	draw := func() {
+		draws.Add(1)
+		<-unblock
+	}
+	go drawer(requests, time.Millisecond, draw)
+
+	request(requests)
+	for draws.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	before := runtime.NumGoroutine()
+	for range 200 {
+		request(requests)
+		time.Sleep(time.Millisecond)
+	}
+	if added := runtime.NumGoroutine() - before; added > 0 {
+		t.Errorf("draw requests during a blocked draw added %d goroutines", added)
+	}
+
+	close(unblock)
+	for deadline := time.Now().Add(5 * time.Second); draws.Load() < 2; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the request made during the blocked draw isn't drawn")
 		}
 	}
 }
