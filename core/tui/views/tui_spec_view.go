@@ -96,11 +96,31 @@ func (spec *TSpec) ShowSpec(taskSpec dao.Spec) {
 		spec.AnyErrorsFatal = taskSpec.AnyErrorsFatal
 	}
 
-	if spec.refresh != nil {
-		spec.refreshing = true
-		spec.refresh()
-		spec.refreshing = false
+	spec.refreshControls()
+}
+
+// Restore keeps the options of old, this view before a reload
+func (spec *TSpec) Restore(old *TSpec) {
+	spec.Output = old.Output
+	spec.Strategy = old.Strategy
+	spec.ClearBeforeRun = old.ClearBeforeRun
+	spec.IgnoreErrors = old.IgnoreErrors
+	spec.IgnoreUnreachable = old.IgnoreUnreachable
+	spec.OmitEmptyRows = old.OmitEmptyRows
+	spec.OmitEmptyColumns = old.OmitEmptyColumns
+	spec.AnyErrorsFatal = old.AnyErrorsFatal
+	spec.Changed = old.Changed
+	spec.refreshControls()
+}
+
+// refreshControls shows the options in the controls, which isn't a change
+func (spec *TSpec) refreshControls() {
+	if spec.refresh == nil {
+		return
 	}
+	spec.refreshing = true
+	spec.refresh()
+	spec.refreshing = false
 }
 
 // Flags returns the run flags of the options changed in the view, which
@@ -184,6 +204,7 @@ func CreateSpecView() *TSpec {
 	spec.refresh = func() {
 		outputType.Refresh()
 		strategyType.Refresh()
+		clearBeforeRun.SetChecked(spec.ClearBeforeRun)
 		ignoreErrors.SetChecked(spec.IgnoreErrors)
 		ignoreUnreachable.SetChecked(spec.IgnoreUnreachable)
 		omitEmptyRows.SetChecked(spec.OmitEmptyRows)

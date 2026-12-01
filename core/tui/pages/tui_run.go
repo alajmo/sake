@@ -13,6 +13,8 @@ import (
 )
 
 type TRunPage struct {
+	Root *tview.Flex
+
 	focusable  []*misc.TItem
 	taskData   *views.TTask
 	serverData *views.TServer
@@ -25,7 +27,7 @@ func CreateRunPage(
 	tasks []dao.Task,
 	servers []dao.Server,
 	serverTags []string,
-) *tview.Flex {
+) *TRunPage {
 	r := &TRunPage{}
 
 	// Data
@@ -157,7 +159,8 @@ func CreateRunPage(
 		return event
 	})
 
-	return page
+	r.Root = page
+	return r
 }
 
 func (r *TRunPage) createSelectionPage(info *tview.TextView) *tview.Flex {
@@ -361,6 +364,14 @@ func (r *TRunPage) runTasks() {
 		runTasksInView(selectedTasks, selectedServers, writer, specSnapshot)
 		misc.App.QueueUpdateDraw(func() {})
 	}()
+}
+
+// Restore keeps the state of old, this page before a reload: the selections,
+// filters and changed options
+func (r *TRunPage) Restore(old *TRunPage) {
+	r.taskData.Restore(old.taskData)
+	r.serverData.Restore(old.serverData)
+	r.spec.Restore(old.spec)
 }
 
 // optionsSpec returns the spec the Options view shows: the first selected

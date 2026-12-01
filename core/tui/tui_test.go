@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/alajmo/sake/core/tui/misc"
 )
 
 // A reload reads the config with the flags it was read with at start, and
@@ -52,5 +54,33 @@ tasks:
 	}
 	if _, err := config.GetServer("inv-0"); err != nil {
 		t.Errorf("inventory isn't expanded: %v", err)
+	}
+}
+
+// A reload shows the page that was shown, with its focus
+func TestRebuildKeepsPage(t *testing.T) {
+	dir := t.TempDir()
+	config := "servers:\n  local:\n    host: localhost\n    local: true\ntasks:\n  hello:\n    cmd: echo hello\n"
+	if err := os.WriteFile(filepath.Join(dir, "sake.yaml"), []byte(config), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "user-config.yaml"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Path: filepath.Join(dir, "sake.yaml"), Options: ConfigOptions{UserConfigPath: filepath.Join(dir, "user-config.yaml")}}
+	read, err := app.readConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	app = NewApp(&read, app.Options)
+	focusPage("servers")
+	app.rebuild(&read)
+
+	if page, _ := misc.MainPage.GetFrontPage(); page != "servers" {
+		t.Errorf("page %s is shown after a reload, want servers", page)
+	}
+	if misc.App.GetFocus() != *misc.ServersLastFocus {
+		t.Error("the servers page doesn't have the focus after a reload")
 	}
 }

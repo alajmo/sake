@@ -11,6 +11,8 @@ import (
 )
 
 type TServerPage struct {
+	Root *tview.Flex
+
 	focusable  []*misc.TItem
 	serverData *views.TServer
 }
@@ -18,7 +20,7 @@ type TServerPage struct {
 func CreateServersPage(
 	servers []dao.Server,
 	serverTags []string,
-) *tview.Flex {
+) *TServerPage {
 	p := &TServerPage{}
 
 	// Data
@@ -99,7 +101,14 @@ func CreateServersPage(
 		return event
 	})
 
-	return page
+	p.Root = page
+	return p
+}
+
+// Restore keeps the state of old, this page before a reload: the selections
+// and filters
+func (p *TServerPage) Restore(old *TServerPage) {
+	p.serverData.Restore(old.serverData)
 }
 
 func (p *TServerPage) createServerViewPages() *tview.Flex {

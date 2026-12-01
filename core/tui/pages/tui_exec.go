@@ -14,6 +14,8 @@ import (
 )
 
 type TExecPage struct {
+	Root *tview.Flex
+
 	focusable   []*misc.TItem
 	serverData  *views.TServer
 	commandArea *tview.TextArea
@@ -25,7 +27,7 @@ type TExecPage struct {
 func CreateExecPage(
 	servers []dao.Server,
 	serverTags []string,
-) *tview.Flex {
+) *TExecPage {
 	e := &TExecPage{}
 
 	// Data
@@ -196,7 +198,8 @@ func CreateExecPage(
 		return event
 	})
 
-	return page
+	e.Root = page
+	return e
 }
 
 func (e *TExecPage) updateExecFocusable() []*misc.TItem {
@@ -229,6 +232,14 @@ func (e *TExecPage) updateExecFocusable() []*misc.TItem {
 	}
 
 	return focusable
+}
+
+// Restore keeps the state of old, this page before a reload: the command,
+// selections, filters and changed options
+func (e *TExecPage) Restore(old *TExecPage) {
+	e.commandArea.SetText(old.commandArea.GetText(), true)
+	e.serverData.Restore(old.serverData)
+	e.spec.Restore(old.spec)
 }
 
 func (e *TExecPage) execCommand() {

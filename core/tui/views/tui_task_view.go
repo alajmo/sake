@@ -341,6 +341,16 @@ func (t *TTask) editTask(id string) {
 	}
 }
 
+// Restore keeps the selections and the filter of old, this view before a
+// reload, for the tasks that are still there
+func (t *TTask) Restore(old *TTask) {
+	for _, task := range t.Tasks {
+		t.TasksSelected[task.ID] = old.TasksSelected[task.ID]
+	}
+	*t.taskFilterValue = *old.taskFilterValue
+	t.filterTasks()
+}
+
 // GetFilteredTasks returns the tasks shown after filtering
 func (t *TTask) GetFilteredTasks() []dao.Task {
 	return t.TasksFiltered

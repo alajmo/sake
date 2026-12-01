@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/gdamore/tcell/v2"
@@ -46,10 +47,10 @@ func TestPagesPassKeysToFilter(t *testing.T) {
 	tasks := []dao.Task{{ID: "hello", Name: "hello"}}
 	servers := []dao.Server{{Name: "web", Host: "web"}}
 	pages := map[string]*tview.Flex{
-		"run":     CreateRunPage(tasks, servers, nil),
-		"exec":    CreateExecPage(servers, nil),
-		"servers": CreateServersPage(servers, nil),
-		"tasks":   CreateTasksPage(tasks),
+		"run":     CreateRunPage(tasks, servers, nil).Root,
+		"exec":    CreateExecPage(servers, nil).Root,
+		"servers": CreateServersPage(servers, nil).Root,
+		"tasks":   CreateTasksPage(tasks).Root,
 	}
 
 	for name, page := range pages {
@@ -65,5 +66,70 @@ func TestPagesPassKeysToFilter(t *testing.T) {
 				t.Errorf("%s page takes %q typed in a filter", name, key)
 			}
 		}
+	}
+}
+
+// A reload keeps the selections, filters and changed options of a page. A
+// server named like before but with another host, as with `hosts:` or an
+// inventory, isn't selected.
+func TestPagesRestoreState(t *testing.T) {
+	previousApp, previousSearch := misc.App, misc.PageSearch
+	misc.App = tview.NewApplication()
+	misc.PageSearch = map[string]*tview.InputField{}
+	t.Cleanup(func() { misc.App, misc.PageSearch = previousApp, previousSearch })
+
+	tasks := []dao.Task{{ID: "deploy", Name: "deploy"}, {ID: "restart", Name: "restart"}}
+	servers := []dao.Server{
+		{Name: "web-0", Host: "10.0.0.1", Tags: []string{"web"}},
+		{Name: "web-1", Host: "10.0.0.2", Tags: []string{"web"}},
+		{Name: "db", Host: "10.0.1.1", Tags: []string{"db"}},
+	}
+	tags := []string{"db", "web"}
+
+	old := CreateRunPage(tasks, servers, tags)
+	old.taskData.TasksSelected["deploy"] = true
+	for _, server := range servers {
+		old.serverData.ServersSelected[server.Name] = true
+	}
+	old.serverData.ServerTagsSelected["web"] = true
+	old.spec.Output = "table"
+	old.spec.Changed.Output = true
+	old.spec.ClearBeforeRun = true
+
+	oldExec := CreateExecPage(servers, tags)
+	oldExec.commandArea.SetText("uptime", true)
+
+	// The reloaded config, where web-1 is another host
+	reloaded := slices.Clone(servers)
+	reloaded[1].Host = "10.0.0.9"
+	run := CreateRunPage(tasks, reloaded, tags)
+	run.Restore(old)
+	exec := CreateExecPage(reloaded, tags)
+	exec.Restore(oldExec)
+
+	var selectedTasks, selectedServers, shownServers []string
+	for _, task := range run.taskData.GetSelectedTaskObjects() {
+		selectedTasks = append(selectedTasks, task.ID)
+	}
+	for _, server := range run.serverData.GetSelectedServerObjects() {
+		selectedServers = append(selectedServers, server.Name)
+	}
+	for _, server := range run.serverData.GetFilteredServers() {
+		shownServers = append(shownServers, server.Name)
+	}
+
+	if !slices.Equal(selectedTasks, []string{"deploy"}) {
+		t.Errorf("selected tasks are %v, want [deploy]", selectedTasks)
+	}
+	// db is selected, but the tag filter hides it
+	if !slices.Equal(selectedServers, []string{"web-0"}) || !slices.Equal(shownServers, []string{"web-0", "web-1"}) {
+		t.Errorf("selected servers are %v and shown %v, want [web-0] and [web-0 web-1]", selectedServers, shownServers)
+	}
+	clearBeforeRun := run.spec.View.GetItem(2).(*tview.Checkbox)
+	if run.spec.Output != "table" || !run.spec.Changed.Output || !run.spec.ClearBeforeRun || !clearBeforeRun.IsChecked() {
+		t.Errorf("options are %+v, want the changed output and Clear Before Run", run.spec.Changed)
+	}
+	if command := exec.commandArea.GetText(); command != "uptime" {
+		t.Errorf("command is %q, want uptime", command)
 	}
 }

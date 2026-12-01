@@ -9,11 +9,27 @@ import (
 	"github.com/rivo/tview"
 )
 
+// tuiPages are the TUI's pages, kept to restore their state after a reload
+type tuiPages struct {
+	run     *pages.TRunPage
+	exec    *pages.TExecPage
+	servers *pages.TServerPage
+	tasks   *pages.TTaskPage
+}
+
+// restore keeps the state of old, the pages before a reload
+func (p *tuiPages) restore(old *tuiPages) {
+	p.run.Restore(old.run)
+	p.exec.Restore(old.exec)
+	p.servers.Restore(old.servers)
+	p.tasks.Restore(old.tasks)
+}
+
 func createPages(
 	servers []dao.Server,
 	serverTags []string,
 	tasks []dao.Task,
-) *tview.Pages {
+) (*tview.Pages, *tuiPages) {
 	appPages := tview.NewPages()
 	navPane := createNav()
 
@@ -21,16 +37,18 @@ func createPages(
 	// reset the registry so a reload does not retain inputs from a prior build.
 	misc.PageSearch = map[string]*tview.InputField{}
 
-	runPage := pages.CreateRunPage(tasks, servers, serverTags)
-	execPage := pages.CreateExecPage(servers, serverTags)
-	serversPage := pages.CreateServersPage(servers, serverTags)
-	tasksPage := pages.CreateTasksPage(tasks)
+	created := &tuiPages{
+		run:     pages.CreateRunPage(tasks, servers, serverTags),
+		exec:    pages.CreateExecPage(servers, serverTags),
+		servers: pages.CreateServersPage(servers, serverTags),
+		tasks:   pages.CreateTasksPage(tasks),
+	}
 
 	misc.MainPage = tview.NewPages().
-		AddPage("run", runPage, true, true).
-		AddPage("exec", execPage, true, false).
-		AddPage("servers", serversPage, true, false).
-		AddPage("tasks", tasksPage, true, false)
+		AddPage("run", created.run.Root, true, true).
+		AddPage("exec", created.exec.Root, true, false).
+		AddPage("servers", created.servers.Root, true, false).
+		AddPage("tasks", created.tasks.Root, true, false)
 
 	mainLayout := tview.NewFlex().
 		SetDirection(tview.FlexRow).
@@ -40,7 +58,7 @@ func createPages(
 
 	SwitchToPage("run")
 
-	return appPages
+	return appPages, created
 }
 
 func createNav() *tview.Flex {
@@ -96,6 +114,21 @@ func createNav() *tview.Flex {
 	navPane.SetBorderPadding(0, 1, 1, 1)
 
 	return navPane
+}
+
+// focusPage shows the page pageName, with the focus on the pane it last had
+func focusPage(pageName string) {
+	SwitchToPage(pageName)
+	switch pageName {
+	case "run":
+		misc.App.SetFocus(*misc.RunLastFocus)
+	case "exec":
+		misc.App.SetFocus(*misc.ExecLastFocus)
+	case "servers":
+		misc.App.SetFocus(*misc.ServersLastFocus)
+	case "tasks":
+		misc.App.SetFocus(*misc.TasksLastFocus)
+	}
 }
 
 func SwitchToPage(pageName string) {

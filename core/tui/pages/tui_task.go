@@ -11,10 +11,13 @@ import (
 )
 
 type TTaskPage struct {
+	Root *tview.Flex
+
 	focusable []*misc.TItem
+	taskData  *views.TTask
 }
 
-func CreateTasksPage(tasks []dao.Task) *tview.Flex {
+func CreateTasksPage(tasks []dao.Task) *TTaskPage {
 	p := &TTaskPage{}
 
 	// Data
@@ -26,6 +29,8 @@ func CreateTasksPage(tasks []dao.Task) *tview.Flex {
 		true,
 		false,
 	)
+
+	p.taskData = taskData
 
 	// Shortcut info view
 	infoView := views.CreateTasksInfoView()
@@ -83,7 +88,14 @@ func CreateTasksPage(tasks []dao.Task) *tview.Flex {
 		return event
 	})
 
-	return page
+	p.Root = page
+	return p
+}
+
+// Restore keeps the state of old, this page before a reload: the selections
+// and filter
+func (p *TTaskPage) Restore(old *TTaskPage) {
+	p.taskData.Restore(old.taskData)
 }
 
 func (p *TTaskPage) createTaskViewPages(taskData *views.TTask) *tview.Flex {

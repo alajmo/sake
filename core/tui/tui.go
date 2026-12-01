@@ -36,6 +36,9 @@ type App struct {
 	App     *tview.Application
 	Path    string
 	Options ConfigOptions
+
+	// The pages shown, whose state a reload keeps
+	pages *tuiPages
 }
 
 func NewApp(config *dao.Config, options ConfigOptions) *App {
@@ -83,9 +86,20 @@ func (app *App) Reload() {
 	// re-registering the input capture, SetRoot) must run on the event loop.
 	// QueueUpdateDraw is safe to call from F5's goroutine and the watcher goroutine.
 	app.App.QueueUpdateDraw(func() {
-		app.setupApp(&config)
-		app.App.SetRoot(misc.Pages, true)
+		app.rebuild(&config)
 	})
+}
+
+// rebuild shows config in a new UI, which keeps the page shown, and the
+// pages' selections, filters and changed options. Their output is not kept.
+func (app *App) rebuild(config *dao.Config) {
+	shown, _ := misc.MainPage.GetFrontPage()
+	previous := app.pages
+
+	app.setupApp(config)
+	app.pages.restore(previous)
+	app.App.SetRoot(misc.Pages, true)
+	focusPage(shown)
 }
 
 func (app *App) setupApp(config *dao.Config) {
@@ -103,7 +117,7 @@ func (app *App) setupApp(config *dao.Config) {
 
 	// Create pages
 	misc.App = app.App
-	misc.Pages = createPages(servers, serverTags, tasks)
+	misc.Pages, app.pages = createPages(servers, serverTags, tasks)
 
 	// Global input handling
 	HandleInput(app)

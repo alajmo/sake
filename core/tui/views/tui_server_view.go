@@ -782,6 +782,31 @@ func sshArgs(server dao.Server, config *dao.Config) ([]string, error) {
 	return args, nil
 }
 
+// Restore keeps the selections and filters of old, this view before a reload,
+// for the servers and tags that are still there. A server must also have the
+// same host, as servers from `hosts:` or an inventory are named by position.
+func (s *TServer) Restore(old *TServer) {
+	oldHosts := make(map[string]string, len(old.Servers))
+	for _, server := range old.Servers {
+		oldHosts[server.Name] = server.Host
+	}
+	for _, server := range s.Servers {
+		if host, found := oldHosts[server.Name]; found && host == server.Host {
+			s.ServersSelected[server.Name] = old.ServersSelected[server.Name]
+		}
+	}
+	for _, tag := range s.ServerTags {
+		s.ServerTagsSelected[tag] = old.ServerTagsSelected[tag]
+	}
+
+	*s.serverFilterValue = *old.serverFilterValue
+	*s.serverTagFilterValue = *old.serverTagFilterValue
+	if s.TagView != nil {
+		s.filterTags()
+	}
+	s.filterServers()
+}
+
 // GetSelectedServerObjects returns the selected servers the filters show, so a
 // run never targets a server that isn't on screen
 func (s *TServer) GetSelectedServerObjects() []dao.Server {
