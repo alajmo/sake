@@ -145,3 +145,28 @@ func TestServerTreeShowsAllServers(t *testing.T) {
 		}
 	}
 }
+
+// With a filter set, the cursor stays on its row when the pane gets focus
+// again, such as after closing a modal
+func TestFilteredPaneKeepsCursorOnFocus(t *testing.T) {
+	setSelectionTestConfig(t)
+	servers := []dao.Server{{Name: "web1", Host: "web1"}, {Name: "web2", Host: "web2"}, {Name: "web3", Host: "web3"}, {Name: "db", Host: "db"}}
+	data := CreateServersData(servers, nil, []string{"Server", "Host"}, 1, true, true, true, false)
+	noDelegate := func(tview.Primitive) {}
+
+	data.ServerTableView.Filter.SetText("web")
+	data.ServerTableView.Table.Select(3, 0)
+	data.ServerTableView.Table.Focus(noDelegate)
+	if row, _ := data.ServerTableView.Table.GetSelection(); row != 3 {
+		t.Errorf("table cursor is on row %d, want 3", row)
+	}
+
+	data.ServerTreeView.Filter.SetText("web")
+	children := data.ServerTreeView.RootNode.GetChildren()
+	last := children[len(children)-1]
+	data.ServerTreeView.Tree.SetCurrentNode(last)
+	data.ServerTreeView.Tree.Focus(noDelegate)
+	if current := data.ServerTreeView.Tree.GetCurrentNode(); current != last {
+		t.Errorf("tree cursor is on %q, want %q", current.GetText(), last.GetText())
+	}
+}

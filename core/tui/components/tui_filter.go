@@ -26,12 +26,16 @@ func CloseFilter(filter *tview.InputField) {
 	filter.SetText("")
 }
 
+// InitFilter shows text, the pane's filter, in filter when the pane gets focus
 func InitFilter(filter *tview.InputField, text string) {
 	if text != "" {
 		filter.SetLabel(" Filter: ")
-		filter.SetText(text)
 	} else {
 		filter.SetLabel("")
-		filter.SetText("")
+	}
+
+	// Setting the same text filters again, which moves the cursor to the first row
+	if filter.GetText() != text {
+		filter.SetText(text)
 	}
 }
