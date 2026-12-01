@@ -2,6 +2,7 @@ package views
 
 import (
 	"os"
+	"os/exec"
 	"slices"
 	"testing"
 
@@ -42,5 +43,23 @@ func TestSSHArgsCheckHostKey(t *testing.T) {
 				t.Errorf("ssh args are %q, want %q", args, tt.want)
 			}
 		})
+	}
+}
+
+// Only ssh's own failure, exit status 255, or ssh not starting is an error,
+// not the status of the session's last command
+func TestSSHFailed(t *testing.T) {
+	for _, tt := range []struct {
+		cmd    *exec.Cmd
+		failed bool
+	}{
+		{exec.Command("sh", "-c", "exit 0"), false},
+		{exec.Command("sh", "-c", "exit 1"), false},
+		{exec.Command("sh", "-c", "exit 255"), true},
+		{exec.Command("/nonexistent/ssh"), true},
+	} {
+		if err := sshFailed(tt.cmd.Run()); (err != nil) != tt.failed {
+			t.Errorf("%v gives %v, want failed %v", tt.cmd.Args, err, tt.failed)
+		}
 	}
 }

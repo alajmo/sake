@@ -1,6 +1,7 @@
 package views
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"net"
@@ -704,7 +705,7 @@ func (s *TServer) sshServer(serverName string) {
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
-		sshErr = cmd.Run()
+		sshErr = sshFailed(cmd.Run())
 	})
 
 	// Surface failures (e.g. bad identity path, connection refused). ssh's own
@@ -714,6 +715,17 @@ func (s *TServer) sshServer(serverName string) {
 	if sshErr != nil {
 		components.OpenErrorModal("ssh-error-modal", fmt.Errorf("ssh %s failed: %w", server.Host, sshErr), "SSH Error")
 	}
+}
+
+// sshFailed returns the error of an ssh command that failed. ssh exits with the
+// status of the session's last command, or with 255 when ssh itself fails, so
+// only 255 (or ssh not starting) is a failure.
+func sshFailed(err error) error {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() != 255 {
+		return nil
+	}
+	return err
 }
 
 // sshArgs returns the arguments of the ssh command that connects to server
