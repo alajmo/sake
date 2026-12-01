@@ -1,4 +1,4 @@
-.TH "SAKE" "1" "2026-11-30T13:47:48CET" "v0.16.0" "Sake Manual" "sake"
+.TH "SAKE" "1" "2026-12-01T10:27:31CET" "v0.16.0" "Sake Manual" "sake"
 .SH NAME
 sake - sake is a task runner for local and remote hosts
 
@@ -502,6 +502,19 @@ set identity file for all servers
 .TP
 \fB--password=""\fR
 set ssh password for all servers
+.RE
+.RE
+.TP
+.B tui [flags]
+Open an interactive terminal user interface for browsing servers, tasks, and executing commands.
+
+
+.B Available Options:
+.RS
+.RS
+.TP
+\fB--reload[=false]\fR
+auto-reload on config file changes
 .RE
 .RE
 .TP

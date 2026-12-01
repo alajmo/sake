@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Add `sake tui`, an interactive terminal UI for browsing servers and tasks, running tasks and executing ad-hoc commands, with live output. Use `--reload` to reload the config when it changes
+
 ## 0.16.0
 
 ### Breaking
