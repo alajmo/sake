@@ -70,3 +70,11 @@ func TestTaskSubTasksShownOnce(t *testing.T) {
 		}
 	}
 }
+
+// The task table shows the task's ID, which `sake run` takes, and its name
+func TestTaskTableShowsID(t *testing.T) {
+	data := CreateTasksData([]dao.Task{{ID: "deploy", Name: "Deploy app"}}, []string{"Task", "Name"}, 1, true, true, true)
+	if rows, _ := data.getTableRows(); !slices.Equal(rows[0], []string{"deploy", "Deploy app"}) {
+		t.Errorf("task row is %q, want [deploy Deploy app]", rows[0])
+	}
+}

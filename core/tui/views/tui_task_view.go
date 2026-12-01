@@ -174,7 +174,13 @@ func (t *TTask) getTableRows() ([][]string, []string) {
 	for i, task := range t.TasksFiltered {
 		rows[i] = make([]string, len(t.Headers))
 		for j, header := range t.Headers {
-			rows[i][j] = task.GetValue(header, 0)
+			// The Task column shows the ID, which `sake run` takes, and Name
+			// the name (GetValue gives the name for both)
+			if strings.EqualFold(header, "task") {
+				rows[i][j] = task.ID
+			} else {
+				rows[i][j] = task.GetValue(header, 0)
+			}
 		}
 		ids[i] = task.ID
 	}
