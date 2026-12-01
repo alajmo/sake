@@ -6,6 +6,10 @@
 
 - Add `sake tui`, an interactive terminal UI for browsing servers and tasks, running tasks and executing ad-hoc commands, with live output. Use `--reload` to reload the config when it changes
 
+### Fixes
+
+- Fix a data race on `register` values with `strategy: free`, which could crash sake with `concurrent map writes`
+
 ## 0.16.0
 
 ### Breaking
