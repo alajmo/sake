@@ -20,7 +20,27 @@ type LocalhostClient struct {
 	Host string
 	Port uint16
 
+	// OwnProcessGroup starts commands in their own process group, which
+	// StopLocalCommands stops (see Run.OwnProcessGroups)
+	OwnProcessGroup bool
+
 	Sessions []LocalSession
+}
+
+// ownGroupCmds are the running commands started in their own process group
+var ownGroupCmds = struct {
+	sync.Mutex
+	cmds map[*exec.Cmd]bool
+}{cmds: make(map[*exec.Cmd]bool)}
+
+// StopLocalCommands stops the running local commands that were started in
+// their own process group, with the processes they started
+func StopLocalCommands() {
+	ownGroupCmds.Lock()
+	defer ownGroupCmds.Unlock()
+	for cmd := range ownGroupCmds.cmds {
+		stopProcessGroup(cmd)
+	}
 }
 
 type LocalSession struct {
@@ -98,8 +118,18 @@ func (c *LocalhostClient) Run(i int, env []string, workDir string, shell string,
 		return err
 	}
 
+	if c.OwnProcessGroup {
+		setOwnProcessGroup(cmd)
+	}
+
 	if err := c.Sessions[i].cmd.Start(); err != nil {
 		return err
+	}
+
+	if c.OwnProcessGroup {
+		ownGroupCmds.Lock()
+		ownGroupCmds.cmds[cmd] = true
+		ownGroupCmds.Unlock()
 	}
 
 	c.Sessions[i].running = true
@@ -112,6 +142,11 @@ func (c *LocalhostClient) Wait(i int) error {
 	}
 	err := c.Sessions[i].cmd.Wait()
 	c.Sessions[i].running = false
+
+	ownGroupCmds.Lock()
+	delete(ownGroupCmds.cmds, c.Sessions[i].cmd)
+	ownGroupCmds.Unlock()
+
 	return err
 }
 

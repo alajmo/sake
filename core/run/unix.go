@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/alajmo/sake/core/dao"
 	"golang.org/x/sys/unix"
@@ -117,4 +118,19 @@ func ExecTTY(cmd string, envs []string, workDir string) error {
 	userEnv = append(userEnv, envs...)
 
 	return unix.Exec(execBin, []string{shell, "-c", cmd}, userEnv)
+}
+
+// setOwnProcessGroup makes cmd start in its own process group, which
+// stopProcessGroup stops, with the processes cmd starts
+func setOwnProcessGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+}
+
+// stopProcessGroup ends the process group of cmd, started with
+// setOwnProcessGroup
+func stopProcessGroup(cmd *exec.Cmd) {
+	pgid := cmd.Process.Pid
+	_ = syscall.Kill(-pgid, syscall.SIGTERM)
+	// A stopped process gets the signal once it continues
+	_ = syscall.Kill(-pgid, syscall.SIGCONT)
 }

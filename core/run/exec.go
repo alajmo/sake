@@ -42,6 +42,11 @@ type Run struct {
 	// with an unknown host key, or an identity file that needs a passphrase,
 	// is unreachable instead.
 	NoPrompt bool
+
+	// OwnProcessGroups starts local commands in their own process group, for
+	// the TUI, whose raw terminal doesn't send them Ctrl-C. StopLocalCommands
+	// stops them, with the processes they started.
+	OwnProcessGroups bool
 }
 
 type startError struct {
@@ -314,9 +319,10 @@ func (run *Run) SetClients(
 		defer wg.Done()
 
 		local := &LocalhostClient{
-			Name: server.Name,
-			User: server.User,
-			Host: server.Host,
+			Name:            server.Name,
+			User:            server.User,
+			Host:            server.Host,
+			OwnProcessGroup: run.OwnProcessGroups,
 		}
 
 		switch strategy {

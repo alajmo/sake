@@ -3,6 +3,7 @@ package tui
 import (
 	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
+	"github.com/alajmo/sake/core/run"
 	"github.com/alajmo/sake/core/tui/components"
 	"github.com/alajmo/sake/core/tui/misc"
 	"github.com/rivo/tview"
@@ -30,6 +31,10 @@ func RunTui(config *dao.Config, options ConfigOptions, reload bool) {
 
 	// Such as a terminal that can't be used
 	err = app.Run()
+
+	// Quitting during a run stops its local commands, as Ctrl-C does with
+	// `sake run`. The TUI's raw terminal doesn't send them Ctrl-C.
+	run.StopLocalCommands()
 	core.CheckIfError(err)
 }
 

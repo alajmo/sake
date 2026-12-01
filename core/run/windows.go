@@ -4,8 +4,18 @@
 package run
 
 import (
+	"os/exec"
+
 	"github.com/alajmo/sake/core/dao"
 )
+
+// setOwnProcessGroup does nothing on Windows
+func setOwnProcessGroup(cmd *exec.Cmd) {}
+
+// stopProcessGroup ends cmd, but not the processes it started
+func stopProcessGroup(cmd *exec.Cmd) {
+	_ = cmd.Process.Kill()
+}
 
 func SSHToServer(server dao.Server, disableVerifyHost bool, knownHostFile string) error {
 	return nil

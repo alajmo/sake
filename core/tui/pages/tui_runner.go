@@ -73,6 +73,8 @@ func runInView(config *dao.Config, task *dao.Task, servers []dao.Server, writer 
 		Task:          task,
 		Config:        *config,
 		NoPrompt:      true,
+		// Quitting the TUI stops the local commands, see RunTui
+		OwnProcessGroups: true,
 	}
 
 	if err := runner.SetKnownHostsFile(""); err != nil {

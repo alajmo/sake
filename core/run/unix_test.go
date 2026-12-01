@@ -3,10 +3,14 @@
 package run
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestCheckDirNoSearchPermission(t *testing.T) {
@@ -23,5 +27,70 @@ func TestCheckDirNoSearchPermission(t *testing.T) {
 	err := checkDir(dir)
 	if err == nil || !strings.Contains(err.Error(), "chdir "+dir+": permission denied") {
 		t.Fatalf("checkDir(%q) = %v, want a chdir permission denied error", dir, err)
+	}
+}
+
+// alive reports whether the process pid runs (a zombie doesn't)
+func alive(pid int) bool {
+	if syscall.Kill(pid, 0) != nil {
+		return false
+	}
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return true
+	}
+	_, state, _ := strings.Cut(string(stat), ") ")
+	return !strings.HasPrefix(state, "Z")
+}
+
+// startSleeper runs a command that starts `sleep 30` in the background, and
+// returns the client and the pid of sleep
+func startSleeper(t *testing.T, ownProcessGroup bool) (*LocalhostClient, int) {
+	t.Helper()
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	client := &LocalhostClient{Sessions: []LocalSession{{}}, OwnProcessGroup: ownProcessGroup}
+	if err := client.Run(0, nil, "", "sh -c", fmt.Sprintf("sleep 30 & echo $! > %s; wait", pidFile)); err != nil {
+		t.Fatal(err)
+	}
+
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		data, _ := os.ReadFile(pidFile)
+		if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+			return client, pid
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the command didn't start sleep")
+		}
+	}
+}
+
+// StopLocalCommands stops a command started in its own process group, with
+// the processes it started, and leaves other commands (the CLI's) alone
+func TestStopLocalCommands(t *testing.T) {
+	other, otherSleep := startSleeper(t, false)
+	t.Cleanup(func() {
+		_ = syscall.Kill(otherSleep, syscall.SIGKILL)
+		_ = other.Sessions[0].cmd.Process.Kill()
+		_ = other.Wait(0)
+	})
+	client, sleep := startSleeper(t, true)
+
+	StopLocalCommands()
+
+	done := make(chan error, 1)
+	go func() { done <- client.Wait(0) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the command still runs")
+	}
+	for deadline := time.Now().Add(5 * time.Second); alive(sleep); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the command's sleep still runs")
+		}
+	}
+
+	if !alive(otherSleep) {
+		t.Error("a command not in its own process group is stopped")
 	}
 }
