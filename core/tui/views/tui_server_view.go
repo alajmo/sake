@@ -14,6 +14,7 @@ import (
 
 	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
+	"github.com/alajmo/sake/core/run"
 	"github.com/alajmo/sake/core/tui/components"
 	"github.com/alajmo/sake/core/tui/misc"
 )
@@ -683,49 +684,11 @@ func (s *TServer) sshServer(serverName string) {
 
 	var sshErr error
 	misc.App.Suspend(func() {
-		// Build SSH command args
-		args := []string{}
-
-		// Add identity file if specified
-		if server.IdentityFile != nil && *server.IdentityFile != "" {
-			// Expand a leading ~ ourselves: the path is passed straight to exec
-			// (no shell), so a literal "~/..." would not resolve. Reuse the same
-			// resolver the run engine uses for identity files.
-			identityFile, err := core.ExpandPath(*server.IdentityFile)
-			if err != nil {
-				sshErr = err
-				return
-			}
-			args = append(args, "-i", identityFile)
+		args, err := sshArgs(*server, misc.Config)
+		if err != nil {
+			sshErr = err
+			return
 		}
-
-		// Add port if not default
-		if server.Port != 0 && server.Port != 22 {
-			args = append(args, "-p", fmt.Sprintf("%d", server.Port))
-		}
-
-		// Add bastion/jump hosts if specified
-		if len(server.Bastions) > 0 {
-			var jumpHosts []string
-			for _, bastion := range server.Bastions {
-				jumpHost := bastion.Host
-				if bastion.User != "" {
-					jumpHost = bastion.User + "@" + jumpHost
-				}
-				if bastion.Port != 0 && bastion.Port != 22 {
-					jumpHost = fmt.Sprintf("%s:%d", jumpHost, bastion.Port)
-				}
-				jumpHosts = append(jumpHosts, jumpHost)
-			}
-			args = append(args, "-J", strings.Join(jumpHosts, ","))
-		}
-
-		// Add user@host
-		target := server.Host
-		if server.User != "" {
-			target = server.User + "@" + server.Host
-		}
-		args = append(args, target)
 
 		// Run SSH command
 		cmd := exec.Command("ssh", args...)
@@ -742,6 +705,60 @@ func (s *TServer) sshServer(serverName string) {
 	if sshErr != nil {
 		components.OpenTextModal("ssh-error-modal", fmt.Sprintf("ssh %s failed: %s", server.Host, sshErr), "SSH Error")
 	}
+}
+
+// sshArgs returns the arguments of the ssh command that connects to server
+func sshArgs(server dao.Server, config *dao.Config) ([]string, error) {
+	args := []string{}
+
+	// Check the host key as `sake run` and `sake ssh` do
+	if config.DisableVerifyHost {
+		args = append(args, "-o", "StrictHostKeyChecking=no")
+	} else if knownHostsFile := run.KnownHostsFile("", config.KnownHostsFile); knownHostsFile != "" {
+		args = append(args, "-o", "UserKnownHostsFile="+knownHostsFile)
+	}
+
+	// Add identity file if specified
+	if server.IdentityFile != nil && *server.IdentityFile != "" {
+		// Expand a leading ~ ourselves: the path is passed straight to exec
+		// (no shell), so a literal "~/..." would not resolve. Reuse the same
+		// resolver the run engine uses for identity files.
+		identityFile, err := core.ExpandPath(*server.IdentityFile)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, "-i", identityFile)
+	}
+
+	// Add port if not default
+	if server.Port != 0 && server.Port != 22 {
+		args = append(args, "-p", fmt.Sprintf("%d", server.Port))
+	}
+
+	// Add bastion/jump hosts if specified
+	if len(server.Bastions) > 0 {
+		var jumpHosts []string
+		for _, bastion := range server.Bastions {
+			jumpHost := bastion.Host
+			if bastion.User != "" {
+				jumpHost = bastion.User + "@" + jumpHost
+			}
+			if bastion.Port != 0 && bastion.Port != 22 {
+				jumpHost = fmt.Sprintf("%s:%d", jumpHost, bastion.Port)
+			}
+			jumpHosts = append(jumpHosts, jumpHost)
+		}
+		args = append(args, "-J", strings.Join(jumpHosts, ","))
+	}
+
+	// Add user@host
+	target := server.Host
+	if server.User != "" {
+		target = server.User + "@" + server.Host
+	}
+	args = append(args, target)
+
+	return args, nil
 }
 
 // GetSelectedServerObjects returns the selected servers the filters show, so a

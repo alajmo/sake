@@ -939,18 +939,20 @@ func (run *Run) CheckTaskNoColor() {
 // SetKnownHostsFile sets the known hosts file from the flag, or else the
 // SAKE_KNOWN_HOSTS_FILE environment variable, or keeps the config's
 func (run *Run) SetKnownHostsFile(knownHostsFileFlag string) error {
-	if knownHostsFileFlag != "" {
-		run.Config.KnownHostsFile = knownHostsFileFlag
-		return nil
-	}
-
-	value, found := os.LookupEnv("SAKE_KNOWN_HOSTS_FILE")
-	if found {
-		run.Config.KnownHostsFile = value
-		return nil
-	}
-
+	run.Config.KnownHostsFile = KnownHostsFile(knownHostsFileFlag, run.Config.KnownHostsFile)
 	return nil
+}
+
+// KnownHostsFile returns the known hosts file a run uses: the flag's, else
+// the SAKE_KNOWN_HOSTS_FILE environment variable's, else the config's
+func KnownHostsFile(knownHostsFileFlag string, configKnownHostsFile string) string {
+	if knownHostsFileFlag != "" {
+		return knownHostsFileFlag
+	}
+	if value, found := os.LookupEnv("SAKE_KNOWN_HOSTS_FILE"); found {
+		return value
+	}
+	return configKnownHostsFile
 }
 
 // getWorkDir returns the directory a command runs in. Commands run on this
