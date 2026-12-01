@@ -1,0 +1,259 @@
+package pages
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"unicode/utf8"
+
+	"github.com/rivo/tview"
+
+	"github.com/alajmo/sake/core"
+	"github.com/alajmo/sake/core/dao"
+	"github.com/alajmo/sake/core/run"
+	"github.com/alajmo/sake/core/tui/misc"
+	"github.com/alajmo/sake/core/tui/views"
+)
+
+// runInView runs task on servers, like `sake run`, and writes its output to
+// writer, the output view of the Run or Exec page.
+func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec views.TSpec) {
+	config := misc.Config
+
+	// Create run flags with spec options
+	runFlags := &core.RunFlags{
+		Output:   spec.Output,
+		Strategy: spec.Strategy,
+	}
+	setRunFlags := &core.SetRunFlags{}
+
+	// Create Run struct
+	runner := &run.Run{
+		LocalClients:  make(map[string]run.Client),
+		RemoteClients: make(map[string]run.Client),
+		Servers:       servers,
+		Task:          task,
+		Config:        *config,
+	}
+
+	// Evaluate config env
+	configEnv, err := dao.EvaluateEnv(config.Envs)
+	if err != nil {
+		_, _ = fmt.Fprintf(writer, "[red]Error evaluating config env: %s[-]\n", err.Error())
+		return
+	}
+
+	// Parse task
+	err = runner.ParseTask(configEnv, []string{}, runFlags, setRunFlags)
+	if err != nil {
+		_, _ = fmt.Fprintf(writer, "[red]Error parsing task: %s[-]\n", err.Error())
+		return
+	}
+
+	// The output view isn't a terminal: don't ask before each command (step),
+	// and don't pad headers to the terminal's width
+	task.Spec.Step = false
+	task.Theme.Text.HeaderFiller = ""
+
+	// Apply spec options to task
+	task.Spec.Strategy = spec.Strategy
+	task.Spec.Output = spec.Output
+	task.Spec.IgnoreErrors = spec.IgnoreErrors
+	task.Spec.IgnoreUnreachable = spec.IgnoreUnreachable
+	task.Spec.OmitEmptyRows = spec.OmitEmptyRows
+	task.Spec.OmitEmptyColumns = spec.OmitEmptyColumns
+	task.Spec.AnyErrorsFatal = spec.AnyErrorsFatal
+
+	// Parse servers
+	errConnects, err := run.ParseServers(config.SSHConfigFile, &runner.Servers, runFlags, task.Spec.Order)
+	if err != nil {
+		_, _ = fmt.Fprintf(writer, "[red]Error parsing servers: %s[-]\n", err.Error())
+		return
+	}
+
+	if len(errConnects) > 0 {
+		for _, e := range errConnects {
+			_, _ = fmt.Fprintf(writer, "[red]Parse error for %s: %s[-]\n", e.Name, e.Reason)
+		}
+		return
+	}
+
+	// Set up clients
+	numClients := len(servers) * 2
+	clientCh := make(chan run.Client, numClients)
+	errCh := make(chan run.ErrConnect, numClients)
+
+	errConnect, err := runner.SetClients(task, runFlags, numClients, clientCh, errCh)
+	if err != nil {
+		_, _ = fmt.Fprintf(writer, "[red]Error setting up clients: %s[-]\n", err.Error())
+		return
+	}
+
+	if len(errConnect) > 0 {
+		_, _ = fmt.Fprintf(writer, "[yellow]Unreachable hosts:[-]\n")
+		for _, e := range errConnect {
+			_, _ = fmt.Fprintf(writer, "  - %s (%s): %s\n", e.Name, e.Host, e.Reason)
+		}
+		if !spec.IgnoreUnreachable {
+			return
+		}
+	}
+
+	// Get reachable servers
+	var reachableServers []dao.Server
+	for _, server := range runner.Servers {
+		if server.Local {
+			reachableServers = append(reachableServers, server)
+			continue
+		}
+
+		_, reachable := runner.RemoteClients[server.Name]
+		if reachable {
+			reachableServers = append(reachableServers, server)
+		}
+	}
+	runner.Servers = reachableServers
+
+	if len(runner.Servers) == 0 {
+		_, _ = fmt.Fprintf(writer, "[yellow]No reachable servers[-]\n")
+		runner.CleanupClients()
+		return
+	}
+
+	// Execute task based on output type
+	var runErr error
+	if spec.Output == "table" {
+		// Table output
+		var data dao.TableOutput
+		data, _, runErr = runner.Table(false)
+
+		// Format table output for TUI
+		if len(data.Headers) > 0 && len(data.Rows) > 0 {
+			writeTableOutput(writer, data)
+		}
+	} else {
+		// Text output (default)
+		_, runErr = runner.Text(false, writer, writer)
+	}
+	writeRunError(writer, runErr)
+
+	// Cleanup
+	runner.CleanupClients()
+}
+
+// writeRunError shows why a run stopped, as the CLI does on exit. An ExecError
+// is a failed command, which the output already shows, so it's skipped.
+func writeRunError(writer io.Writer, err error) {
+	var execErr *core.ExecError
+	if err == nil || errors.As(err, &execErr) {
+		return
+	}
+	_, _ = fmt.Fprintf(writer, "[red]Error: %s[-]\n", tview.Escape(err.Error()))
+}
+
+// writeTableOutput formats table data for TUI display
+func writeTableOutput(writer io.Writer, data dao.TableOutput) {
+	// Calculate column widths
+	// Widths are measured in runes to match fmt's %-*s padding (also rune-based);
+	// using len() (bytes) would over-count multi-byte text and misalign columns.
+	colWidths := make([]int, len(data.Headers))
+	for i, header := range data.Headers {
+		colWidths[i] = utf8.RuneCountInString(header)
+	}
+	for _, row := range data.Rows {
+		for i, col := range row.Columns {
+			if i < len(colWidths) {
+				// Handle multi-line output - use first line for width calc
+				lines := splitLines(col)
+				for _, line := range lines {
+					if w := utf8.RuneCountInString(line); w > colWidths[i] {
+						colWidths[i] = w
+					}
+				}
+			}
+		}
+	}
+
+	// Cap column widths at reasonable max
+	maxColWidth := 60
+	for i := range colWidths {
+		if colWidths[i] > maxColWidth {
+			colWidths[i] = maxColWidth
+		}
+	}
+
+	// Print header
+	_, _ = fmt.Fprintf(writer, "[#d787ff::b]")
+	for i, header := range data.Headers {
+		_, _ = fmt.Fprintf(writer, "%-*s  ", colWidths[i], header)
+	}
+	_, _ = fmt.Fprintf(writer, "[-:-:-]\n")
+
+	// Print separator
+	for i := range data.Headers {
+		_, _ = fmt.Fprintf(writer, "%s  ", repeatChar('-', colWidths[i]))
+	}
+	_, _ = fmt.Fprintf(writer, "\n")
+
+	// Print rows
+	for _, row := range data.Rows {
+		// Get max lines in this row
+		maxLines := 1
+		rowLines := make([][]string, len(row.Columns))
+		for i, col := range row.Columns {
+			rowLines[i] = splitLines(col)
+			if len(rowLines[i]) > maxLines {
+				maxLines = len(rowLines[i])
+			}
+		}
+
+		// Print each line of the row
+		for lineIdx := 0; lineIdx < maxLines; lineIdx++ {
+			for i := range row.Columns {
+				var cellContent string
+				if lineIdx < len(rowLines[i]) {
+					cellContent = rowLines[i][lineIdx]
+				}
+				// Truncate if too long (rune-aware so we never cut mid-rune)
+				if utf8.RuneCountInString(cellContent) > colWidths[i] {
+					r := []rune(cellContent)
+					if colWidths[i] > 3 {
+						cellContent = string(r[:colWidths[i]-3]) + "..."
+					} else {
+						cellContent = string(r[:colWidths[i]])
+					}
+				}
+				_, _ = fmt.Fprintf(writer, "%-*s  ", colWidths[i], cellContent)
+			}
+			_, _ = fmt.Fprintf(writer, "\n")
+		}
+	}
+}
+
+func splitLines(s string) []string {
+	if s == "" {
+		return []string{""}
+	}
+	var lines []string
+	current := ""
+	for _, r := range s {
+		if r == '\n' {
+			lines = append(lines, current)
+			current = ""
+		} else {
+			current += string(r)
+		}
+	}
+	if current != "" || len(lines) == 0 {
+		lines = append(lines, current)
+	}
+	return lines
+}
+
+func repeatChar(c rune, n int) string {
+	result := ""
+	for i := 0; i < n; i++ {
+		result += string(c)
+	}
+	return result
+}
