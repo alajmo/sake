@@ -112,14 +112,14 @@ func CreateServersData(
 		}
 	})
 	s.Emitter.Subscribe("remove_tag_selections", func(e misc.Event) {
-		s.unselectAllTags()
+		s.clearTagSelections()
 	})
 	s.Emitter.Subscribe("remove_server_filter", func(e misc.Event) {
 		s.ServerTableView.ClearFilter()
 		s.ServerTreeView.ClearFilter()
 	})
 	s.Emitter.Subscribe("remove_server_selections", func(event misc.Event) {
-		s.unselectAllServers()
+		s.clearServerSelections()
 	})
 	s.Emitter.Subscribe("filter_servers", func(e misc.Event) {
 		s.filterServers()
@@ -584,6 +584,25 @@ func (s *TServer) unselectAllTags() {
 	}
 }
 
+// clearServerSelections unselects every server, also the ones the filter hides
+func (s *TServer) clearServerSelections() {
+	for name := range s.ServersSelected {
+		s.ServersSelected[name] = false
+	}
+	s.ServerTableView.UpdateRowStyle()
+	s.ServerTreeView.UpdateServersStyle()
+}
+
+// clearTagSelections unselects every tag, also the ones the filter hides
+func (s *TServer) clearTagSelections() {
+	for tag := range s.ServerTagsSelected {
+		s.ServerTagsSelected[tag] = false
+	}
+	if s.TagView != nil {
+		s.TagView.Update(s.ServerTagsFiltered)
+	}
+}
+
 func (s *TServer) showServerDescModal(name string) {
 	server, err := misc.Config.GetServer(name)
 	if err != nil {
@@ -714,10 +733,11 @@ func (s *TServer) sshServer(serverName string) {
 	}
 }
 
-// GetSelectedServerObjects returns the selected server objects
+// GetSelectedServerObjects returns the selected servers the filters show, so a
+// run never targets a server that isn't on screen
 func (s *TServer) GetSelectedServerObjects() []dao.Server {
 	var selected []dao.Server
-	for _, server := range s.Servers {
+	for _, server := range s.ServersFiltered {
 		if s.ServersSelected[server.Name] {
 			selected = append(selected, server)
 		}

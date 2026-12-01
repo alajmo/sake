@@ -17,9 +17,14 @@ var selectionTestTasks = []dao.Task{
 	{ID: "build", Name: "compile"},
 }
 
+var selectionTestServers = []dao.Server{
+	{Name: "web", Host: "10.0.0.1", Tags: []string{"web"}},
+	{Name: "db", Host: "10.0.1.1", Tags: []string{"db"}},
+}
+
 func setSelectionTestConfig(t *testing.T) {
 	previous := misc.Config
-	misc.Config = &dao.Config{Tasks: selectionTestTasks}
+	misc.Config = &dao.Config{Tasks: selectionTestTasks, Servers: selectionTestServers}
 	t.Cleanup(func() { misc.Config = previous })
 }
 
@@ -35,6 +40,14 @@ func taskIDs(tasks []dao.Task) []string {
 	return ids
 }
 
+func serverNames(servers []dao.Server) []string {
+	var names []string
+	for _, server := range servers {
+		names = append(names, server.Name)
+	}
+	return names
+}
+
 // The task table selects the task of the row, not a task whose ID is the name
 // the row shows
 func TestTaskTableSelectsTaskOfRow(t *testing.T) {
@@ -46,5 +59,56 @@ func TestTaskTableSelectsTaskOfRow(t *testing.T) {
 
 	if got := taskIDs(data.GetSelectedTaskObjects()); !slices.Equal(got, []string{"deploy"}) {
 		t.Errorf("selected tasks are %v, want [deploy]", got)
+	}
+}
+
+// A run takes only the selected tasks the filter shows, and clearing the
+// selections clears the hidden ones too
+func TestSelectedTasksHiddenByFilter(t *testing.T) {
+	setSelectionTestConfig(t)
+	data := CreateTasksData(selectionTestTasks, []string{"Task", "Description"}, 1, true, true, true)
+	data.TasksSelected["deploy"] = true
+	data.TasksSelected["build"] = true
+
+	*data.taskFilterValue = "compile"
+	data.filterTasks()
+	if got := taskIDs(data.GetSelectedTaskObjects()); !slices.Equal(got, []string{"build"}) {
+		t.Errorf("selected tasks are %v, want [build]", got)
+	}
+
+	data.Emitter.PublishAndWait(misc.Event{Name: "remove_task_selections"})
+	*data.taskFilterValue = ""
+	data.filterTasks()
+	if got := taskIDs(data.GetSelectedTaskObjects()); len(got) > 0 {
+		t.Errorf("selected tasks are %v after clearing the selections", got)
+	}
+}
+
+// A run takes only the selected servers the filters show, and clearing the
+// selections clears the hidden ones too
+func TestSelectedServersHiddenByFilter(t *testing.T) {
+	setSelectionTestConfig(t)
+	data := CreateServersData(selectionTestServers, []string{"db", "web"}, []string{"Server", "Host"}, 1, true, true, true, true)
+	data.ServersSelected["web"] = true
+	data.ServersSelected["db"] = true
+
+	data.ServerTagsSelected["db"] = true
+	data.filterServers()
+	if got := serverNames(data.GetSelectedServerObjects()); !slices.Equal(got, []string{"db"}) {
+		t.Errorf("selected servers are %v with tag db, want [db]", got)
+	}
+
+	data.ServerTagsSelected["db"] = false
+	*data.serverFilterValue = "we"
+	data.filterServers()
+	if got := serverNames(data.GetSelectedServerObjects()); !slices.Equal(got, []string{"web"}) {
+		t.Errorf("selected servers are %v with filter we, want [web]", got)
+	}
+
+	data.Emitter.PublishAndWait(misc.Event{Name: "remove_server_selections"})
+	*data.serverFilterValue = ""
+	data.filterServers()
+	if got := serverNames(data.GetSelectedServerObjects()); len(got) > 0 {
+		t.Errorf("selected servers are %v after clearing the selections", got)
 	}
 }

@@ -76,7 +76,7 @@ func CreateTasksData(
 		t.TaskTreeView.ClearFilter()
 	})
 	t.Emitter.Subscribe("remove_task_selections", func(event misc.Event) {
-		t.unselectAllTasks()
+		t.clearTaskSelections()
 	})
 	t.Emitter.Subscribe("filter_tasks", func(e misc.Event) {
 		t.filterTasks()
@@ -274,6 +274,15 @@ func (t *TTask) unselectAllTasks() {
 	t.TaskTreeView.UpdateTasksStyle()
 }
 
+// clearTaskSelections unselects every task, also the ones the filter hides
+func (t *TTask) clearTaskSelections() {
+	for id := range t.TasksSelected {
+		t.TasksSelected[id] = false
+	}
+	t.TaskTableView.UpdateRowStyle()
+	t.TaskTreeView.UpdateTasksStyle()
+}
+
 func (t *TTask) showTaskDescModal(id string) {
 	task, err := misc.Config.GetTask(id)
 	if err != nil {
@@ -347,10 +356,11 @@ func (t *TTask) GetFilteredTasks() []dao.Task {
 	return t.TasksFiltered
 }
 
-// GetSelectedTaskObjects returns the selected task objects
+// GetSelectedTaskObjects returns the selected tasks the filter shows, so a run
+// never includes a task that isn't on screen
 func (t *TTask) GetSelectedTaskObjects() []dao.Task {
 	var selected []dao.Task
-	for _, task := range t.Tasks {
+	for _, task := range t.TasksFiltered {
 		if t.TasksSelected[task.ID] {
 			selected = append(selected, task)
 		}
