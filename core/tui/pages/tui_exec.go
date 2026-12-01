@@ -399,6 +399,11 @@ func (e *TExecPage) runCommand(command string, servers []dao.Server, writer io.W
 		return
 	}
 
+	// The output view isn't a terminal: don't ask before each command (step),
+	// and don't pad headers to the terminal's width
+	task.Spec.Step = false
+	task.Theme.Text.HeaderFiller = ""
+
 	// Parse servers
 	errConnects, err := run.ParseServers(config.SSHConfigFile, &runner.Servers, runFlags, task.Spec.Order)
 	if err != nil {
@@ -468,7 +473,7 @@ func (e *TExecPage) runCommand(command string, servers []dao.Server, writer io.W
 		}
 	} else {
 		// Text output (default)
-		_, runErr = runner.TextTUI(false, writer, writer)
+		_, runErr = runner.Text(false, writer, writer)
 	}
 	writeRunError(writer, runErr)
 

@@ -264,7 +264,7 @@ func (run *Run) RunTask(
 			fmt.Println()
 		}
 
-		reportData, derr := run.Text(runFlags.DryRun)
+		reportData, derr := run.Text(runFlags.DryRun, os.Stdout, os.Stderr)
 
 		run.CleanupClients()
 

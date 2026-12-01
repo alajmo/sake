@@ -403,6 +403,11 @@ func (r *TRunPage) runSingleTask(task *dao.Task, servers []dao.Server, writer io
 		return
 	}
 
+	// The output view isn't a terminal: don't ask before each command (step),
+	// and don't pad headers to the terminal's width
+	task.Spec.Step = false
+	task.Theme.Text.HeaderFiller = ""
+
 	// Apply spec options to task
 	task.Spec.Strategy = spec.Strategy
 	task.Spec.Output = spec.Output
@@ -481,7 +486,7 @@ func (r *TRunPage) runSingleTask(task *dao.Task, servers []dao.Server, writer io
 		}
 	} else {
 		// Text output (default)
-		_, runErr = runner.TextTUI(false, writer, writer)
+		_, runErr = runner.Text(false, writer, writer)
 	}
 	writeRunError(writer, runErr)
 
