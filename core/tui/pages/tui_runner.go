@@ -4,9 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"unicode/utf8"
-
-	"github.com/rivo/tview"
 
 	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
@@ -16,9 +15,11 @@ import (
 )
 
 // runInView runs task on servers, like `sake run`, and writes its output to
-// writer, the output view of the Run or Exec page.
+// writer, the output view of the Run or Exec page. Messages are written in the
+// view's markup, command output is escaped so it's shown as is.
 func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec views.TSpec) {
 	config := misc.Config
+	output := misc.NewEscapeWriter(writer)
 
 	// Create run flags with spec options
 	runFlags := &core.RunFlags{
@@ -39,14 +40,14 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 	// Evaluate config env
 	configEnv, err := dao.EvaluateEnv(config.Envs)
 	if err != nil {
-		_, _ = fmt.Fprintf(writer, "[red]Error evaluating config env: %s[-]\n", err.Error())
+		_, _ = fmt.Fprintf(writer, "[red]Error evaluating config env: %s[-]\n", misc.Escape(err.Error()))
 		return
 	}
 
 	// Parse task
 	err = runner.ParseTask(configEnv, []string{}, runFlags, setRunFlags)
 	if err != nil {
-		_, _ = fmt.Fprintf(writer, "[red]Error parsing task: %s[-]\n", err.Error())
+		_, _ = fmt.Fprintf(writer, "[red]Error parsing task: %s[-]\n", misc.Escape(err.Error()))
 		return
 	}
 
@@ -59,7 +60,7 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 	for _, cmd := range task.Tasks {
 		if cmd.TTY {
 			name := dao.SelectFirstNonEmpty(task.ID, task.Name)
-			_, _ = fmt.Fprintf(writer, "[red]Error: task %s uses tty, which can't run in the TUI, run it with `sake run` instead[-]\n", tview.Escape(name))
+			_, _ = fmt.Fprintf(writer, "[red]Error: task %s uses tty, which can't run in the TUI, run it with `sake run` instead[-]\n", misc.Escape(name))
 			return
 		}
 	}
@@ -76,13 +77,13 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 	// Parse servers
 	errConnects, err := run.ParseServers(config.SSHConfigFile, &runner.Servers, runFlags, task.Spec.Order)
 	if err != nil {
-		_, _ = fmt.Fprintf(writer, "[red]Error parsing servers: %s[-]\n", err.Error())
+		_, _ = fmt.Fprintf(writer, "[red]Error parsing servers: %s[-]\n", misc.Escape(err.Error()))
 		return
 	}
 
 	if len(errConnects) > 0 {
 		for _, e := range errConnects {
-			_, _ = fmt.Fprintf(writer, "[red]Parse error for %s: %s[-]\n", e.Name, e.Reason)
+			_, _ = fmt.Fprintf(writer, "[red]Parse error for %s: %s[-]\n", misc.Escape(e.Name), misc.Escape(e.Reason))
 		}
 		return
 	}
@@ -94,14 +95,14 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 
 	errConnect, err := runner.SetClients(task, runFlags, numClients, clientCh, errCh)
 	if err != nil {
-		_, _ = fmt.Fprintf(writer, "[red]Error setting up clients: %s[-]\n", err.Error())
+		_, _ = fmt.Fprintf(writer, "[red]Error setting up clients: %s[-]\n", misc.Escape(err.Error()))
 		return
 	}
 
 	if len(errConnect) > 0 {
 		_, _ = fmt.Fprintf(writer, "[yellow]Unreachable hosts:[-]\n")
 		for _, e := range errConnect {
-			_, _ = fmt.Fprintf(writer, "  - %s (%s): %s\n", e.Name, e.Host, e.Reason)
+			_, _ = fmt.Fprintf(writer, "%s\n", misc.Escape(fmt.Sprintf("  - %s (%s): %s", e.Name, e.Host, e.Reason)))
 		}
 		if !spec.IgnoreUnreachable {
 			return
@@ -134,7 +135,7 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 	if spec.Output == "table" {
 		// Table output
 		var data dao.TableOutput
-		data, _, runErr = runner.Table(false, writer)
+		data, _, runErr = runner.Table(false, output)
 
 		// Format table output for TUI
 		if len(data.Headers) > 0 && len(data.Rows) > 0 {
@@ -142,7 +143,7 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 		}
 	} else {
 		// Text output (default)
-		_, runErr = runner.Text(false, writer, writer)
+		_, runErr = runner.Text(false, output, output)
 	}
 	writeRunError(writer, runErr)
 
@@ -157,7 +158,7 @@ func writeRunError(writer io.Writer, err error) {
 	if err == nil || errors.As(err, &execErr) {
 		return
 	}
-	_, _ = fmt.Fprintf(writer, "[red]Error: %s[-]\n", tview.Escape(err.Error()))
+	_, _ = fmt.Fprintf(writer, "[red]Error: %s[-]\n", misc.Escape(err.Error()))
 }
 
 // writeTableOutput formats table data for TUI display
@@ -191,18 +192,22 @@ func writeTableOutput(writer io.Writer, data dao.TableOutput) {
 		}
 	}
 
-	// Print header
-	_, _ = fmt.Fprintf(writer, "[#d787ff::b]")
-	for i, header := range data.Headers {
-		_, _ = fmt.Fprintf(writer, "%-*s  ", colWidths[i], header)
+	// Print header, in the view's markup
+	var header strings.Builder
+	for i, name := range data.Headers {
+		_, _ = fmt.Fprintf(&header, "%-*s  ", colWidths[i], name)
 	}
-	_, _ = fmt.Fprintf(writer, "[-:-:-]\n")
+	_, _ = fmt.Fprintf(writer, "[#d787ff::b]%s[-:-:-]\n", misc.Escape(header.String()))
+
+	// The separator and the rows are command output, escape them after padding,
+	// so widths are measured on the text that's shown
+	rows := misc.NewEscapeWriter(writer)
 
 	// Print separator
 	for i := range data.Headers {
-		_, _ = fmt.Fprintf(writer, "%s  ", repeatChar('-', colWidths[i]))
+		_, _ = fmt.Fprintf(rows, "%s  ", repeatChar('-', colWidths[i]))
 	}
-	_, _ = fmt.Fprintf(writer, "\n")
+	_, _ = fmt.Fprintf(rows, "\n")
 
 	// Print rows
 	for _, row := range data.Rows {
@@ -232,9 +237,9 @@ func writeTableOutput(writer io.Writer, data dao.TableOutput) {
 						cellContent = string(r[:colWidths[i]])
 					}
 				}
-				_, _ = fmt.Fprintf(writer, "%-*s  ", colWidths[i], cellContent)
+				_, _ = fmt.Fprintf(rows, "%-*s  ", colWidths[i], cellContent)
 			}
-			_, _ = fmt.Fprintf(writer, "\n")
+			_, _ = fmt.Fprintf(rows, "\n")
 		}
 	}
 }

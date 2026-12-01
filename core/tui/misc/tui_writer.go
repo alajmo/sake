@@ -2,9 +2,11 @@ package misc
 
 import (
 	"io"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rivo/tview"
 )
@@ -57,4 +59,129 @@ func (w *ThreadSafeWriter) scheduleDraw() {
 			App.Draw()
 		}
 	})
+}
+
+// Where EscapeWriter is in an ANSI escape sequence, as in tview's ANSIWriter
+const (
+	ansiText = iota
+	ansiEscape
+	ansiControlSequence
+	ansiSubstring
+)
+
+// What EscapeWriter has seen of a possible tag
+const (
+	tagNone    = iota
+	tagOpen    // A "["
+	tagPending // A "[", then other characters, then any number of "["
+)
+
+// EscapeWriter writes command output to a writer for a TextView with dynamic
+// colors (a ThreadSafeWriter), so that text the view would read as a tag, such
+// as "[ok]" or "[red]", is shown as is. ANSI escape sequences pass through, for
+// tview's ANSIWriter to turn into tags.
+//
+// tview shows "[x[]" as "[x]": a "[" before the closing "]" escapes a tag. The
+// view reads a "[", one or more characters other than brackets, any number of
+// "[" and a "]" as a tag or an escaped tag, across lines too. EscapeWriter adds
+// a "[" before each such "]", which the view then drops.
+//
+// The state is kept across writes, as io.Copy can split a tag or an escape
+// sequence, and the writer is safe for concurrent use.
+type EscapeWriter struct {
+	writer io.Writer
+	mutex  sync.Mutex
+	ansi   int
+	tag    int
+	buf    []byte
+}
+
+// NewEscapeWriter returns an EscapeWriter that writes to writer
+func NewEscapeWriter(writer io.Writer) *EscapeWriter {
+	return &EscapeWriter{writer: writer}
+}
+
+// Escape escapes s like EscapeWriter, for text written to the view in one go
+func Escape(s string) string {
+	var b strings.Builder
+	_, _ = NewEscapeWriter(&b).Write([]byte(s))
+	return b.String()
+}
+
+// Write escapes p and writes it in one write. It returns len(p), as io.Copy
+// expects, not the number of bytes written with the escapes.
+func (w *EscapeWriter) Write(p []byte) (int, error) {
+	w.mutex.Lock()
+	defer w.mutex.Unlock()
+
+	w.buf = w.buf[:0]
+	for i := 0; i < len(p); {
+		// Decode as ANSIWriter does, so both see the same characters
+		r, size := utf8.DecodeRune(p[i:])
+		if r == ']' && w.ansi == ansiText && w.tag == tagPending {
+			w.buf = append(w.buf, '[')
+		}
+		w.step(r)
+		w.buf = append(w.buf, p[i:i+size]...)
+		i += size
+	}
+
+	if _, err := w.writer.Write(w.buf); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// step moves past r, mirroring ANSIWriter's handling of escape sequences
+func (w *EscapeWriter) step(r rune) {
+	switch w.ansi {
+	case ansiEscape:
+		switch r {
+		case '[':
+			w.ansi = ansiControlSequence
+		case 'P', ']', 'X', '^', '_':
+			w.ansi = ansiSubstring
+		case 'c': // Reset, written as a tag
+			w.tag = tagNone
+			w.ansi = ansiText
+		default:
+			w.ansi = ansiText
+		}
+	case ansiControlSequence:
+		switch {
+		case r >= 0x20 && r <= 0x3f: // Parameter and intermediate bytes
+		case r == 'm': // Colors and attributes, written as a tag
+			w.tag = tagNone
+			w.ansi = ansiText
+		case r == 'E': // Next line, written as newlines
+			w.text('\n')
+			w.ansi = ansiText
+		default: // The final byte, or a byte that ends the sequence
+			w.ansi = ansiText
+		}
+	case ansiSubstring:
+		if r == '\x1b' {
+			w.ansi = ansiEscape
+		}
+	default:
+		if r == '\x1b' {
+			w.ansi = ansiEscape
+		} else {
+			w.text(r)
+		}
+	}
+}
+
+// text moves past r, a character the view shows
+func (w *EscapeWriter) text(r rune) {
+	switch {
+	case r == '[':
+		if w.tag == tagNone {
+			w.tag = tagOpen
+		}
+	case r == ']':
+		w.tag = tagNone
+	case w.tag == tagOpen:
+		w.tag = tagPending
+	}
 }
