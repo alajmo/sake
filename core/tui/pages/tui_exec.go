@@ -79,7 +79,7 @@ func CreateExecPage(
 
 	// Handle Ctrl+E for server view toggle
 	serverViewPane.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if misc.App.GetFocus() == misc.Search {
+		if misc.IsTyping() {
 			return event
 		}
 

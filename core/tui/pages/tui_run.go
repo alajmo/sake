@@ -178,7 +178,7 @@ func (r *TRunPage) createSelectionPage(info *tview.TextView) *tview.Flex {
 
 	// Handle Ctrl+E for task view toggle
 	taskPane.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if misc.App.GetFocus() == misc.Search {
+		if misc.IsTyping() {
 			return event
 		}
 
@@ -210,7 +210,7 @@ func (r *TRunPage) createSelectionPage(info *tview.TextView) *tview.Flex {
 
 	// Handle Ctrl+E for server view toggle
 	serverViewPane.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if misc.App.GetFocus() == misc.Search {
+		if misc.IsTyping() {
 			return event
 		}
 

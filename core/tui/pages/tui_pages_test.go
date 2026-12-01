@@ -250,3 +250,36 @@ func TestExecPageCtrlX(t *testing.T) {
 		t.Error("Ctrl-X outside the command area doesn't clear the output")
 	}
 }
+
+// Ctrl-E typed in a filter is the filter's (end of line), it doesn't switch
+// the pane between table and tree
+func TestFilterKeepsCtrlE(t *testing.T) {
+	previousApp, previousSearch := misc.App, misc.PageSearch
+	misc.App = tview.NewApplication()
+	misc.PageSearch = map[string]*tview.InputField{}
+	t.Cleanup(func() { misc.App, misc.PageSearch = previousApp, previousSearch })
+
+	tasks := []dao.Task{{ID: "hello", Name: "hello"}}
+	servers := []dao.Server{{Name: "web", Host: "web"}}
+	run, exec := CreateRunPage(tasks, servers, nil), CreateExecPage(servers, nil)
+	serversPage, tasksPage := CreateServersPage(servers, nil), CreateTasksPage(tasks)
+
+	ctrlE := tcell.NewEventKey(tcell.KeyCtrlE, 0, tcell.ModNone)
+	for name, pane := range map[string]struct {
+		root   *tview.Flex
+		filter *tview.InputField
+		style  func() string
+	}{
+		"run tasks":   {run.Root, run.taskData.TaskTableView.Filter, func() string { return run.taskData.TaskStyle }},
+		"run servers": {run.Root, run.serverData.ServerTableView.Filter, func() string { return run.serverData.ServerStyle }},
+		"exec":        {exec.Root, exec.serverData.ServerTableView.Filter, func() string { return exec.serverData.ServerStyle }},
+		"servers":     {serversPage.Root, serversPage.serverData.ServerTableView.Filter, func() string { return serversPage.serverData.ServerStyle }},
+		"tasks":       {tasksPage.Root, tasksPage.taskData.TaskTableView.Filter, func() string { return tasksPage.taskData.TaskStyle }},
+	} {
+		misc.App.SetFocus(pane.filter)
+		pane.root.InputHandler()(ctrlE, func(p tview.Primitive) { misc.App.SetFocus(p) })
+		if style := pane.style(); !strings.HasSuffix(style, "-table") || misc.App.GetFocus() != pane.filter {
+			t.Errorf("%s: Ctrl-E in the filter switches the pane to %s", name, style)
+		}
+	}
+}

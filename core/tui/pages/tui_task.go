@@ -110,7 +110,7 @@ func (p *TTaskPage) createTaskViewPages(taskData *views.TTask) *tview.Flex {
 		AddItem(pages, 0, 1, true)
 
 	page.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if misc.App.GetFocus() == misc.Search {
+		if misc.IsTyping() {
 			return event
 		}
 
