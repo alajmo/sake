@@ -33,6 +33,10 @@ type Run struct {
 	// shown after the report so the error isn't lost
 	startErrors   []startError
 	startErrorsMu sync.Mutex
+
+	// Guards the register maps, as commands on the same server can run at the
+	// same time (strategy free)
+	registerMu sync.Mutex
 }
 
 type startError struct {

@@ -476,10 +476,12 @@ func (run *Run) tableWork(
 	var wg sync.WaitGroup
 
 	var registerEnvs []string
+	run.registerMu.Lock()
 	for k, v := range register {
 		envStdout := fmt.Sprintf("%v=%v", k, v)
 		registerEnvs = append(registerEnvs, envStdout)
 	}
+	run.registerMu.Unlock()
 	combinedEnvs := dao.MergeEnvs(r.Cmd.Envs, r.Server.Envs, registerEnvs)
 	var client Client
 	if r.Cmd.Local || r.Server.Local {
@@ -556,6 +558,7 @@ func (run *Run) tableWork(
 
 	// TODO: Add skipped env variable
 	if r.Cmd.Register != "" {
+		run.registerMu.Lock()
 		register[r.Cmd.Register] = strings.TrimSuffix(out, "\n")
 		register[r.Cmd.Register+"_stdout"] = stdout
 		register[r.Cmd.Register+"_stderr"] = stderr
@@ -571,6 +574,7 @@ func (run *Run) tableWork(
 			register[r.Cmd.Register+"_failed"] = "false"
 			register[r.Cmd.Register+"_status"] = "ok"
 		}
+		run.registerMu.Unlock()
 	}
 
 	if err != nil {

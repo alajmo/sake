@@ -490,10 +490,12 @@ func (run *Run) textWork(
 	numTasks := len(r.Task.Tasks)
 
 	var registerEnvs []string
+	run.registerMu.Lock()
 	for k, v := range register {
 		envStdout := fmt.Sprintf("%v=%v", k, v)
 		registerEnvs = append(registerEnvs, envStdout)
 	}
+	run.registerMu.Unlock()
 	combinedEnvs := dao.MergeEnvs(r.Cmd.Envs, r.Server.Envs, registerEnvs)
 	var client Client
 	if r.Cmd.Local || r.Server.Local {
@@ -550,6 +552,7 @@ func (run *Run) textWork(
 
 	// TODO: Add skipped env variable
 	if r.Cmd.Register != "" {
+		run.registerMu.Lock()
 		register[r.Cmd.Register] = strings.TrimSuffix(out, "\n")
 		register[r.Cmd.Register+"_stdout"] = stdout
 		register[r.Cmd.Register+"_stderr"] = stderr
@@ -565,6 +568,7 @@ func (run *Run) textWork(
 			register[r.Cmd.Register+"_failed"] = "false"
 			register[r.Cmd.Register+"_status"] = "ok"
 		}
+		run.registerMu.Unlock()
 	}
 
 	if err != nil {
@@ -1335,10 +1339,12 @@ func (run *Run) textWorkTUI(
 	numTasks := len(r.Task.Tasks)
 
 	var registerEnvs []string
+	run.registerMu.Lock()
 	for k, v := range register {
 		envStdout := fmt.Sprintf("%v=%v", k, v)
 		registerEnvs = append(registerEnvs, envStdout)
 	}
+	run.registerMu.Unlock()
 	combinedEnvs := dao.MergeEnvs(r.Cmd.Envs, r.Server.Envs, registerEnvs)
 	var client Client
 	if r.Cmd.Local || r.Server.Local {
@@ -1393,6 +1399,7 @@ func (run *Run) textWorkTUI(
 	reportData.Tasks[r.i].Rows[r.j].ReturnCode = errCode
 
 	if r.Cmd.Register != "" {
+		run.registerMu.Lock()
 		register[r.Cmd.Register] = strings.TrimSuffix(out, "\n")
 		register[r.Cmd.Register+"_stdout"] = stdoutStr
 		register[r.Cmd.Register+"_stderr"] = stderrStr
@@ -1408,6 +1415,7 @@ func (run *Run) textWorkTUI(
 			register[r.Cmd.Register+"_failed"] = "false"
 			register[r.Cmd.Register+"_status"] = "ok"
 		}
+		run.registerMu.Unlock()
 	}
 
 	if err != nil {
