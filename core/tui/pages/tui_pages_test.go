@@ -226,3 +226,27 @@ func TestExecPagePaneNumbers(t *testing.T) {
 		misc.App.SetFocus(exec.serverData.ServerTableView.Table)
 	}
 }
+
+// On the Exec page, Ctrl-X in the command area is the text area's cut, and
+// elsewhere clears the output
+func TestExecPageCtrlX(t *testing.T) {
+	previousApp, previousSearch := misc.App, misc.PageSearch
+	misc.App = tview.NewApplication()
+	misc.PageSearch = map[string]*tview.InputField{}
+	t.Cleanup(func() { misc.App, misc.PageSearch = previousApp, previousSearch })
+
+	exec := CreateExecPage([]dao.Server{{Name: "web", Host: "web"}}, nil)
+	exec.outputView.Write("output\n")
+	ctrlX := tcell.NewEventKey(tcell.KeyCtrlX, 0, tcell.ModNone)
+
+	misc.App.SetFocus(exec.commandArea)
+	if exec.Root.GetInputCapture()(ctrlX) != ctrlX || exec.outputView.Output.GetText(true) == "" {
+		t.Error("Ctrl-X in the command area clears the output")
+	}
+
+	misc.App.SetFocus(exec.serverData.ServerTableView.Table)
+	exec.Root.GetInputCapture()(ctrlX)
+	if exec.outputView.Output.GetText(true) != "" {
+		t.Error("Ctrl-X outside the command area doesn't clear the output")
+	}
+}

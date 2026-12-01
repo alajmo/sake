@@ -167,6 +167,10 @@ func CreateExecPage(
 			misc.ExecLastFocus = nextPrimitive
 			return nil
 		case tcell.KeyCtrlX:
+			// In the command area, Ctrl-X cuts the selected text
+			if misc.App.GetFocus() == e.commandArea {
+				return event
+			}
 			e.outputView.Clear()
 			return nil
 		case tcell.KeyRune:
