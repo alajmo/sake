@@ -339,6 +339,7 @@ func (t *TTask) editTask(id string) {
 		editErr = misc.Config.EditTask(id)
 	})
 	if editErr != nil {
+		components.OpenErrorModal("edit-error-modal", editErr, "Edit Error")
 		return
 	}
 

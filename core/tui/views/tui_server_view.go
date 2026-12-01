@@ -654,11 +654,20 @@ func (s *TServer) showServerDescModal(name string) {
 }
 
 func (s *TServer) editServer(serverName string) {
+	// A server from `hosts:` or an inventory is named web-0, web-1 and so on,
+	// and is edited by its key in the config, its group
+	server, err := misc.Config.GetServer(serverName)
+	if err != nil {
+		components.OpenErrorModal("edit-error-modal", err, "Edit Error")
+		return
+	}
+
 	var editErr error
 	misc.App.Suspend(func() {
-		editErr = misc.Config.EditServer(serverName)
+		editErr = misc.Config.EditServer(server.Group)
 	})
 	if editErr != nil {
+		components.OpenErrorModal("edit-error-modal", editErr, "Edit Error")
 		return
 	}
 

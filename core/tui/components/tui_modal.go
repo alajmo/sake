@@ -8,8 +8,14 @@ import (
 	"github.com/rivo/tview"
 	"golang.org/x/term"
 
+	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/tui/misc"
 )
+
+// OpenErrorModal shows err, which can have ANSI colors and brackets, as is
+func OpenErrorModal(pageTitle string, err error, title string) {
+	OpenTextModal(pageTitle, misc.Escape(core.Strip(err.Error())), title)
+}
 
 // OpenTextModal opens a modal with text content
 func OpenTextModal(pageTitle string, text string, title string) {
