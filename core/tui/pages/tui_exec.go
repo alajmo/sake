@@ -21,14 +21,15 @@ type TExecPage struct {
 	commandArea *tview.TextArea
 	outputView  *components.TOutput
 	spec        *views.TSpec
-	running     atomic.Bool
+	// Set while a run is going on, shared with the page after a reload
+	running *atomic.Bool
 }
 
 func CreateExecPage(
 	servers []dao.Server,
 	serverTags []string,
 ) *TExecPage {
-	e := &TExecPage{}
+	e := &TExecPage{running: new(atomic.Bool)}
 
 	// Data
 	e.serverData = views.CreateServersData(
@@ -237,6 +238,8 @@ func (e *TExecPage) updateExecFocusable() []*misc.TItem {
 // Restore keeps the state of old, this page before a reload: the command,
 // selections, filters and changed options
 func (e *TExecPage) Restore(old *TExecPage) {
+	// A run that's still going on blocks Ctrl-R on this page too
+	e.running = old.running
 	e.commandArea.SetText(old.commandArea.GetText(), true)
 	e.serverData.Restore(old.serverData)
 	e.spec.Restore(old.spec)

@@ -133,3 +133,32 @@ func TestPagesRestoreState(t *testing.T) {
 		t.Errorf("command is %q, want uptime", command)
 	}
 }
+
+// A run that's going on during a reload blocks Ctrl-R on the new page until
+// it's done
+func TestPagesRestoreRunning(t *testing.T) {
+	previousApp, previousSearch := misc.App, misc.PageSearch
+	misc.App = tview.NewApplication()
+	misc.PageSearch = map[string]*tview.InputField{}
+	t.Cleanup(func() { misc.App, misc.PageSearch = previousApp, previousSearch })
+
+	tasks := []dao.Task{{ID: "deploy", Name: "deploy"}}
+	servers := []dao.Server{{Name: "web", Host: "web"}}
+
+	oldRun, oldExec := CreateRunPage(tasks, servers, nil), CreateExecPage(servers, nil)
+	oldRun.running.Store(true)
+	oldExec.running.Store(true)
+	run, exec := CreateRunPage(tasks, servers, nil), CreateExecPage(servers, nil)
+	run.Restore(oldRun)
+	exec.Restore(oldExec)
+	if !run.running.Load() || !exec.running.Load() {
+		t.Fatal("the run going on doesn't block the new pages")
+	}
+
+	// The run's goroutine is done
+	oldRun.running.Store(false)
+	oldExec.running.Store(false)
+	if run.running.Load() || exec.running.Load() {
+		t.Error("the new pages stay blocked after the run is done")
+	}
+}

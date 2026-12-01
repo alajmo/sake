@@ -20,7 +20,8 @@ type TRunPage struct {
 	serverData *views.TServer
 	outputView *components.TOutput
 	spec       *views.TSpec
-	running    atomic.Bool
+	// Set while a run is going on, shared with the page after a reload
+	running *atomic.Bool
 }
 
 func CreateRunPage(
@@ -28,7 +29,7 @@ func CreateRunPage(
 	servers []dao.Server,
 	serverTags []string,
 ) *TRunPage {
-	r := &TRunPage{}
+	r := &TRunPage{running: new(atomic.Bool)}
 
 	// Data
 	r.taskData = views.CreateTasksData(
@@ -369,6 +370,8 @@ func (r *TRunPage) runTasks() {
 // Restore keeps the state of old, this page before a reload: the selections,
 // filters and changed options
 func (r *TRunPage) Restore(old *TRunPage) {
+	// A run that's still going on blocks Ctrl-R on this page too
+	r.running = old.running
 	r.taskData.Restore(old.taskData)
 	r.serverData.Restore(old.serverData)
 	r.spec.Restore(old.spec)
