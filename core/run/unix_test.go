@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestCheckDirNoSearchPermission(t *testing.T) {
@@ -92,5 +94,20 @@ func TestStopLocalCommands(t *testing.T) {
 
 	if !alive(otherSleep) {
 		t.Error("a command not in its own process group is stopped")
+	}
+}
+
+// A command in its own process group is in its own session too, without
+// sake's terminal, so reading the terminal fails instead of stopping it
+func TestOwnProcessGroupSession(t *testing.T) {
+	client, _ := startSleeper(t, true)
+	t.Cleanup(func() {
+		StopLocalCommands()
+		_ = client.Wait(0)
+	})
+
+	pid := client.Sessions[0].cmd.Process.Pid
+	if sid, err := unix.Getsid(pid); err != nil || sid != pid {
+		t.Errorf("command's session is %d (%v), want its own, %d", sid, err, pid)
 	}
 }

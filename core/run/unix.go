@@ -121,9 +121,12 @@ func ExecTTY(cmd string, envs []string, workDir string) error {
 }
 
 // setOwnProcessGroup makes cmd start in its own process group, which
-// stopProcessGroup stops, with the processes cmd starts
+// stopProcessGroup stops, with the processes cmd starts. It's also a new
+// session, without a terminal: a command in another process group that reads
+// sake's terminal would be stopped (SIGTTIN), so the run would never end. A
+// command that asks for input on the terminal, such as sudo, fails instead.
 func setOwnProcessGroup(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }
 
 // stopProcessGroup ends the process group of cmd, started with

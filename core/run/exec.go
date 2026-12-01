@@ -43,9 +43,9 @@ type Run struct {
 	// is unreachable instead.
 	NoPrompt bool
 
-	// OwnProcessGroups starts local commands in their own process group, for
-	// the TUI, whose raw terminal doesn't send them Ctrl-C. StopLocalCommands
-	// stops them, with the processes they started.
+	// OwnProcessGroups starts local commands in their own process group (and
+	// session, without a terminal), for the TUI, whose raw terminal doesn't send
+	// them Ctrl-C. StopLocalCommands stops them, with the processes they started.
 	OwnProcessGroups bool
 }
 
