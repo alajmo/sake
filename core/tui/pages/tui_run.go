@@ -420,48 +420,7 @@ func (r *TRunPage) describeTask() {
 		return
 	}
 
-	// Build sub-tasks info from TaskRefs
-	var subTasks []misc.SubTaskInfo
-	for _, ref := range fullTask.TaskRefs {
-		st := misc.SubTaskInfo{
-			Name:  ref.Name,
-			Desc:  ref.Desc,
-			Cmd:   ref.Cmd,
-			Task:  ref.Task,
-			IsRef: ref.Task != "",
-		}
-		subTasks = append(subTasks, st)
-	}
-
-	// Also include resolved Tasks (TaskCmd)
-	for _, tc := range fullTask.Tasks {
-		st := misc.SubTaskInfo{
-			Name:  tc.Name,
-			Desc:  tc.Desc,
-			Cmd:   tc.Cmd,
-			IsRef: false,
-		}
-		subTasks = append(subTasks, st)
-	}
-
-	description := misc.FormatTaskBlock(
-		fullTask.Name,
-		fullTask.Desc,
-		fullTask.Cmd,
-		fullTask.Local,
-		fullTask.TTY,
-		fullTask.Attach,
-		fullTask.LocalDir,
-		fullTask.RemoteDir,
-		fullTask.Shell,
-		fullTask.Envs,
-		fullTask.Target.Tags,
-		subTasks,
-		fullTask.Spec.Name,
-		fullTask.Target.Name,
-		fullTask.Theme.Name,
-	)
-	components.OpenTextModal("describe-modal", description, fullTask.Name)
+	components.OpenTextModal("describe-modal", views.TaskDescription(*fullTask), fullTask.Name)
 }
 
 func (r *TRunPage) describeServer() {

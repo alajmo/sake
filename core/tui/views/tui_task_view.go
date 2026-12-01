@@ -191,36 +191,32 @@ func (t *TTask) getTreeHierarchy() []components.TNode {
 			Children:    &[]components.TNode{},
 		}
 
-		// Sub-tasks
-		for _, subTask := range task.Tasks {
-			var node *components.TNode
-			if subTask.Name != "" {
-				node = &components.TNode{
-					DisplayName: subTask.Name,
-					ID:          task.ID,
-					Type:        "command",
-					Children:    &[]components.TNode{},
-				}
-			} else {
-				node = &components.TNode{
-					DisplayName: "cmd",
-					ID:          task.ID,
-					Type:        "command",
-					Children:    &[]components.TNode{},
-				}
-			}
-			*parentNode.Children = append(*parentNode.Children, *node)
-		}
-
-		// Task refs
+		// The task's `tasks:` list: other tasks, and commands. task.Tasks has
+		// the commands they resolve to, which would repeat them.
 		for _, ref := range task.TaskRefs {
-			node := &components.TNode{
-				DisplayName: ref.Task,
+			node := components.TNode{
+				DisplayName: dao.SelectFirstNonEmpty(ref.Name, "cmd"),
 				ID:          task.ID,
-				Type:        "task-ref",
+				Type:        "command",
 				Children:    &[]components.TNode{},
 			}
-			*parentNode.Children = append(*parentNode.Children, *node)
+			if ref.Task != "" {
+				node.DisplayName = ref.Task
+				node.Type = "task-ref"
+			}
+			*parentNode.Children = append(*parentNode.Children, node)
+		}
+
+		// A task with cmd has no list, show its command
+		if len(task.TaskRefs) == 0 {
+			for _, subTask := range task.Tasks {
+				*parentNode.Children = append(*parentNode.Children, components.TNode{
+					DisplayName: dao.SelectFirstNonEmpty(subTask.Name, "cmd"),
+					ID:          task.ID,
+					Type:        "command",
+					Children:    &[]components.TNode{},
+				})
+			}
 		}
 
 		nodes = append(nodes, *parentNode)
@@ -289,31 +285,25 @@ func (t *TTask) showTaskDescModal(id string) {
 		return
 	}
 
-	// Build sub-tasks info from TaskRefs
+	components.OpenTextModal("task-description-modal", TaskDescription(*task), task.Name)
+}
+
+// TaskDescription returns the text of task's describe modal
+func TaskDescription(task dao.Task) string {
+	// The entries of the task's `tasks:` list: other tasks, and commands.
+	// task.Tasks has the commands they resolve to, which would repeat them.
 	var subTasks []misc.SubTaskInfo
 	for _, ref := range task.TaskRefs {
-		st := misc.SubTaskInfo{
+		subTasks = append(subTasks, misc.SubTaskInfo{
 			Name:  ref.Name,
 			Desc:  ref.Desc,
 			Cmd:   ref.Cmd,
 			Task:  ref.Task,
 			IsRef: ref.Task != "",
-		}
-		subTasks = append(subTasks, st)
+		})
 	}
 
-	// Also include resolved Tasks (TaskCmd)
-	for _, tc := range task.Tasks {
-		st := misc.SubTaskInfo{
-			Name:  tc.Name,
-			Desc:  tc.Desc,
-			Cmd:   tc.Cmd,
-			IsRef: false,
-		}
-		subTasks = append(subTasks, st)
-	}
-
-	description := misc.FormatTaskBlock(
+	return misc.FormatTaskBlock(
 		task.Name,
 		task.Desc,
 		task.Cmd,
@@ -330,7 +320,6 @@ func (t *TTask) showTaskDescModal(id string) {
 		task.Target.Name,
 		task.Theme.Name,
 	)
-	components.OpenTextModal("task-description-modal", description, task.Name)
 }
 
 func (t *TTask) editTask(id string) {
