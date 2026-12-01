@@ -101,6 +101,8 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 		_, _ = fmt.Fprintf(writer, "[red]Error setting up clients: %s[-]\n", misc.Escape(err.Error()))
 		return
 	}
+	// Close the connections to the reachable hosts, also when the run stops early
+	defer runner.CleanupClients()
 
 	if len(errConnect) > 0 {
 		_, _ = fmt.Fprintf(writer, "[yellow]Unreachable hosts:[-]\n")
@@ -129,7 +131,6 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 
 	if len(runner.Servers) == 0 {
 		_, _ = fmt.Fprintf(writer, "[yellow]No reachable servers[-]\n")
-		runner.CleanupClients()
 		return
 	}
 
@@ -150,9 +151,6 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 		_, runErr = runner.Text(false, output, output)
 	}
 	writeRunError(writer, runErr)
-
-	// Cleanup
-	runner.CleanupClients()
 }
 
 // writeRunError shows why a run stopped, as the CLI does on exit. An ExecError
