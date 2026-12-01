@@ -236,17 +236,17 @@ func LoadStyles() {
 
 // Colorize wraps a value with tview color tags
 func Colorize(value, fg, bg, attr string) string {
-	return " [-:-:-]" + fmt.Sprintf("[%s:%s:%s]%s", fg, bg, attr, value) + "[-:-:-] "
+	return " [-:-:-]" + fmt.Sprintf("[%s:%s:%s]%s", fg, bg, attr, EscapeText(value)) + "[-:-:-] "
 }
 
 // ColorizeTitle wraps a title with tview color tags
 func ColorizeTitle(value, fg, bg, attr string) string {
-	return " [-:-:-]" + fmt.Sprintf("[%s:%s:%s] %s ", fg, bg, attr, value) + "[-:-:-] "
+	return " [-:-:-]" + fmt.Sprintf("[%s:%s:%s] %s ", fg, bg, attr, EscapeText(value)) + "[-:-:-] "
 }
 
-// PadString adds space padding around a string
+// PadString adds space padding around a string, which is shown as is
 func PadString(name string) string {
-	return " " + strings.TrimSpace(name) + " "
+	return " " + EscapeText(strings.TrimSpace(name)) + " "
 }
 
 // SetActive updates the title style based on active state

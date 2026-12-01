@@ -712,7 +712,7 @@ func (s *TServer) sshServer(serverName string) {
 	// it into a modal. We're back on the event loop here, so it's safe to mutate
 	// widgets directly (same path as showServerDescModal).
 	if sshErr != nil {
-		components.OpenTextModal("ssh-error-modal", fmt.Sprintf("ssh %s failed: %s", server.Host, sshErr), "SSH Error")
+		components.OpenErrorModal("ssh-error-modal", fmt.Errorf("ssh %s failed: %w", server.Host, sshErr), "SSH Error")
 	}
 }
 

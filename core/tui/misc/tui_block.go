@@ -16,7 +16,8 @@ var (
 	BlockFalseColor     = "#d75f5f" // Red for false
 )
 
-// FormatKeyValue formats a key-value pair with tview color tags
+// FormatKeyValue formats a key-value pair with tview color tags. The key and
+// value are shown as is.
 func FormatKeyValue(padding bool, prefix, key, separator, value string, valueIsTrue *bool) string {
 	var valueColor string
 	if valueIsTrue != nil {
@@ -29,6 +30,8 @@ func FormatKeyValue(padding bool, prefix, key, separator, value string, valueIsT
 		valueColor = BlockValueColor
 	}
 
+	key = EscapeText(key)
+	value = EscapeText(value)
 	keyStr := fmt.Sprintf("[%s:-:-]%s%s[-:-:-]", BlockKeyColor, prefix, key)
 	sepStr := fmt.Sprintf("[%s:-:-]%s[-:-:-]", BlockSeparatorColor, separator)
 
@@ -46,12 +49,12 @@ func FormatKeyValue(padding bool, prefix, key, separator, value string, valueIsT
 	return str
 }
 
-// FormatCmd formats a command with indentation
+// FormatCmd formats a command with indentation, shown as is
 func FormatCmd(cmd string) string {
 	output := ""
 	scanner := bufio.NewScanner(strings.NewReader(cmd))
 	for scanner.Scan() {
-		output += fmt.Sprintf("%4s%s\n", " ", scanner.Text())
+		output += fmt.Sprintf("%4s%s\n", " ", EscapeText(scanner.Text()))
 	}
 	return output
 }

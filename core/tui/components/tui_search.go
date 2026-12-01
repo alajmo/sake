@@ -49,7 +49,7 @@ func SearchInTable(table *tview.Table, query string, lastFoundRow, lastFoundCol 
 
 		for col := 0; col < colCount; col++ {
 			if cell := table.GetCell(searchRow, col); cell != nil {
-				if strings.Contains(strings.ToLower(strings.TrimSpace(cell.Text)), query) {
+				if strings.Contains(strings.ToLower(strings.TrimSpace(misc.ShownText(cell.Text))), query) {
 					table.Select(searchRow, col)
 					*lastFoundRow, *lastFoundCol = searchRow, col
 					return
@@ -83,7 +83,7 @@ func SearchInList(list *tview.List, query string, lastFoundIndex *int, direction
 		}
 
 		mainText, secondaryText := list.GetItemText(searchIndex)
-		if strings.Contains(strings.ToLower(mainText), query) ||
+		if strings.Contains(strings.ToLower(misc.ShownText(mainText)), query) ||
 			strings.Contains(strings.ToLower(secondaryText), query) {
 			list.SetCurrentItem(searchIndex)
 			*lastFoundIndex = searchIndex
@@ -137,9 +137,7 @@ func SearchInTree(tree *tview.TreeView, query string, lastFoundIndex *int, direc
 		}
 
 		node := nodes[searchIndex]
-		text := node.GetText()
-		// Strip color codes for matching
-		text = stripColorCodes(text)
+		text := strings.TrimSpace(misc.ShownText(node.GetText()))
 		if strings.Contains(strings.ToLower(text), query) {
 			tree.SetCurrentNode(node)
 			*lastFoundIndex = searchIndex
@@ -150,24 +148,4 @@ func SearchInTree(tree *tview.TreeView, query string, lastFoundIndex *int, direc
 	}
 
 	*lastFoundIndex = -1
-}
-
-// stripColorCodes removes tview color tags from text
-func stripColorCodes(text string) string {
-	result := ""
-	inTag := false
-	for _, r := range text {
-		if r == '[' {
-			inTag = true
-			continue
-		}
-		if r == ']' && inTag {
-			inTag = false
-			continue
-		}
-		if !inTag {
-			result += string(r)
-		}
-	}
-	return strings.TrimSpace(result)
 }

@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/rivo/tview"
+
+	"github.com/alajmo/sake/core"
 )
 
 // writerDrawInterval throttles the repaints triggered by streamed output so a
@@ -109,6 +111,18 @@ func Escape(s string) string {
 	var b strings.Builder
 	_, _ = NewEscapeWriter(&b).Write([]byte(s))
 	return b.String()
+}
+
+// EscapeText returns text from the config, such as a name or a command, for
+// a view's markup, so that it's shown as is: without ANSI escape sequences,
+// which only command output is converted from, and with tag-like text escaped
+func EscapeText(s string) string {
+	return Escape(core.Strip(s))
+}
+
+// ShownText returns the text a view shows for text in its markup
+func ShownText(text string) string {
+	return tview.NewTextView().SetDynamicColors(true).SetText(text).GetText(true)
 }
 
 // Write escapes p and writes it in one write. It returns len(p), as io.Copy
