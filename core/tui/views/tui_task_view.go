@@ -62,8 +62,8 @@ func CreateTasksData(
 		title = fmt.Sprintf("Tasks (%d)", len(tasks))
 	}
 
-	rows := t.getTableRows()
-	taskTable := t.CreateTasksTable(selectEnabled, title, headers, rows)
+	rows, ids := t.getTableRows()
+	taskTable := t.CreateTasksTable(selectEnabled, title, headers, rows, ids)
 	t.TaskTableView = taskTable
 
 	nodes := t.getTreeHierarchy()
@@ -90,6 +90,7 @@ func (t *TTask) CreateTasksTable(
 	title string,
 	headers []string,
 	rows [][]string,
+	ids []string,
 ) *components.TTable {
 	table := &components.TTable{
 		Title:         title,
@@ -98,20 +99,14 @@ func (t *TTask) CreateTasksTable(
 		FilterValue:   t.taskFilterValue,
 	}
 	table.Create()
-	table.Update(headers, rows)
+	table.Update(headers, rows, ids)
 
 	// Methods
-	table.IsRowSelected = func(name string) bool {
-		// name is the displayed task Name (column 0); normalize to the canonical
-		// task.ID so the table reflects the same selection set as the tree and run.
-		task, err := misc.Config.GetTaskByNameOrID(name)
-		if err != nil {
-			return false
-		}
-		return t.TasksSelected[task.ID]
+	table.IsRowSelected = func(id string) bool {
+		return t.TasksSelected[id]
 	}
-	table.ToggleSelectRow = func(name string) {
-		t.toggleSelectTask(name)
+	table.ToggleSelectRow = func(id string) {
+		t.toggleSelectTask(id)
 	}
 	table.SelectAll = func() {
 		t.selectAllTasks()
@@ -122,15 +117,11 @@ func (t *TTask) CreateTasksTable(
 	table.FilterRows = func() {
 		t.filterTasks()
 	}
-	table.DescribeRow = func(taskName string) {
-		if taskName != "" {
-			t.showTaskDescModal(taskName)
-		}
+	table.DescribeRow = func(id string) {
+		t.showTaskDescModal(id)
 	}
-	table.EditRow = func(taskName string) {
-		if taskName != "" {
-			t.editTask(taskName)
-		}
+	table.EditRow = func(id string) {
+		t.editTask(id)
 	}
 	return table
 }
@@ -150,11 +141,11 @@ func (t *TTask) CreateTasksTree(
 	tree.UpdateTasks(nodes)
 	tree.UpdateTasksStyle()
 
-	tree.IsNodeSelected = func(name string) bool {
-		return t.TasksSelected[name]
+	tree.IsNodeSelected = func(id string) bool {
+		return t.TasksSelected[id]
 	}
-	tree.ToggleSelectNode = func(name string) {
-		t.toggleSelectTask(name)
+	tree.ToggleSelectNode = func(id string) {
+		t.toggleSelectTask(id)
 	}
 	tree.SelectAll = func() {
 		t.selectAllTasks()
@@ -165,29 +156,29 @@ func (t *TTask) CreateTasksTree(
 	tree.FilterNodes = func() {
 		t.filterTasks()
 	}
-	tree.DescribeNode = func(taskName string) {
-		if taskName != "" {
-			t.showTaskDescModal(taskName)
-		}
+	tree.DescribeNode = func(id string) {
+		t.showTaskDescModal(id)
 	}
-	tree.EditNode = func(taskName string) {
-		if taskName != "" {
-			t.editTask(taskName)
-		}
+	tree.EditNode = func(id string) {
+		t.editTask(id)
 	}
 
 	return tree
 }
 
-func (t *TTask) getTableRows() [][]string {
+// getTableRows returns the rows of the shown tasks and their IDs, as names can
+// differ from IDs and repeat
+func (t *TTask) getTableRows() ([][]string, []string) {
 	var rows = make([][]string, len(t.TasksFiltered))
+	var ids = make([]string, len(t.TasksFiltered))
 	for i, task := range t.TasksFiltered {
 		rows[i] = make([]string, len(t.Headers))
 		for j, header := range t.Headers {
 			rows[i][j] = task.GetValue(header, 0)
 		}
+		ids[i] = task.ID
 	}
-	return rows
+	return rows, ids
 }
 
 func (t *TTask) getTreeHierarchy() []components.TNode {
@@ -238,19 +229,10 @@ func (t *TTask) getTreeHierarchy() []components.TNode {
 	return nodes
 }
 
-func (t *TTask) toggleSelectTask(name string) {
-	// name is the table's displayed Name or the tree's node ID; normalize to the
-	// canonical task.ID so selection matches selectAllTasks, the tree, and
-	// GetSelectedTaskObjects (the set that actually runs).
-	task, err := misc.Config.GetTaskByNameOrID(name)
-	if err != nil {
-		return
-	}
-	t.TasksSelected[task.ID] = !t.TasksSelected[task.ID]
-	// Each view finds its row/node by its own identifier: the table by the
-	// displayed Name (column 0), the tree by the node ID.
-	t.TaskTableView.ToggleSelectCurrentRow(task.Name)
-	t.TaskTreeView.ToggleSelectCurrentNode(task.ID)
+func (t *TTask) toggleSelectTask(id string) {
+	t.TasksSelected[id] = !t.TasksSelected[id]
+	t.TaskTableView.ToggleSelectCurrentRow(id)
+	t.TaskTreeView.ToggleSelectCurrentNode(id)
 }
 
 func (t *TTask) filterTasks() {
@@ -264,8 +246,8 @@ func (t *TTask) filterTasks() {
 	t.TasksFiltered = finalTasks
 
 	// Table
-	rows := t.getTableRows()
-	t.TaskTableView.Update(t.Headers, rows)
+	rows, ids := t.getTableRows()
+	t.TaskTableView.Update(t.Headers, rows, ids)
 	t.TaskTableView.Table.ScrollToBeginning()
 	t.TaskTableView.Table.Select(1, 0)
 
@@ -292,11 +274,8 @@ func (t *TTask) unselectAllTasks() {
 	t.TaskTreeView.UpdateTasksStyle()
 }
 
-func (t *TTask) showTaskDescModal(name string) {
-	// The table passes the displayed Name while the tree passes the ID; resolve
-	// either so describe works in both views, including tasks with an explicit
-	// `name:` that differs from their key.
-	task, err := misc.Config.GetTaskByNameOrID(name)
+func (t *TTask) showTaskDescModal(id string) {
+	task, err := misc.Config.GetTask(id)
 	if err != nil {
 		return
 	}
@@ -345,17 +324,10 @@ func (t *TTask) showTaskDescModal(name string) {
 	components.OpenTextModal("task-description-modal", description, task.Name)
 }
 
-func (t *TTask) editTask(taskName string) {
-	// EditTask looks up by ID, but the table passes the displayed Name; resolve
-	// to the canonical ID first so editing works in both table and tree views.
-	task, err := misc.Config.GetTaskByNameOrID(taskName)
-	if err != nil {
-		return
-	}
-
+func (t *TTask) editTask(id string) {
 	var editErr error
 	misc.App.Suspend(func() {
-		editErr = misc.Config.EditTask(task.ID)
+		editErr = misc.Config.EditTask(id)
 	})
 	if editErr != nil {
 		return

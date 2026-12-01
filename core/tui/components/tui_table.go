@@ -1,8 +1,6 @@
 package components
 
 import (
-	"strings"
-
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 
@@ -19,14 +17,15 @@ type TTable struct {
 	ShowHeaders   bool
 	ToggleEnabled bool
 
-	IsRowSelected   func(name string) bool
-	ToggleSelectRow func(name string)
+	// Rows are passed by the ID given to Update, not the text shown
+	IsRowSelected   func(id string) bool
+	ToggleSelectRow func(id string)
 	SelectAll       func()
 	UnselectAll     func()
 	FilterRows      func()
-	DescribeRow     func(name string)
-	EditRow         func(name string)
-	SSHRow          func(name string)
+	DescribeRow     func(id string)
+	EditRow         func(id string)
+	SSHRow          func(id string)
 }
 
 func (t *TTable) Create() {
@@ -97,9 +96,9 @@ func (t *TTable) Create() {
 		switch event.Key() {
 		case tcell.KeyEnter:
 			if t.ToggleEnabled {
-				row, _ := table.GetSelection()
-				name := strings.TrimSpace(table.GetCell(row, 0).Text)
-				t.ToggleSelectRow(name)
+				if id := t.selectedID(); id != "" {
+					t.ToggleSelectRow(id)
+				}
 			}
 			return nil
 		case tcell.KeyCtrlD:
@@ -134,9 +133,9 @@ func (t *TTable) Create() {
 			switch event.Rune() {
 			case ' ': // Toggle item (space)
 				if t.ToggleEnabled {
-					row, _ := table.GetSelection()
-					name := strings.TrimSpace(table.GetCell(row, 0).Text)
-					t.ToggleSelectRow(name)
+					if id := t.selectedID(); id != "" {
+						t.ToggleSelectRow(id)
+					}
 				}
 				return nil
 			case 'a': // Select all
@@ -157,22 +156,22 @@ func (t *TTable) Create() {
 				*t.FilterValue = ""
 				return nil
 			case 'o': // Edit in editor
-				row, _ := t.Table.GetSelection()
-				name := strings.TrimSpace(t.Table.GetCell(row, 0).Text)
-				t.EditRow(name)
+				if id := t.selectedID(); id != "" {
+					t.EditRow(id)
+				}
 				return nil
 			case 'd': // Toggle description modal
 				if CloseDescribeModal() {
 					return nil
 				}
-				row, _ := t.Table.GetSelection()
-				name := strings.TrimSpace(t.Table.GetCell(row, 0).Text)
-				t.DescribeRow(name)
+				if id := t.selectedID(); id != "" {
+					t.DescribeRow(id)
+				}
 				return nil
 			case 'S': // SSH into server (Shift+S)
-				row, _ := t.Table.GetSelection()
-				name := strings.TrimSpace(t.Table.GetCell(row, 0).Text)
-				t.SSHRow(name)
+				if id := t.selectedID(); id != "" {
+					t.SSHRow(id)
+				}
 				return nil
 			}
 		}
@@ -205,7 +204,8 @@ func (t *TTable) CreateTableHeader(header string) *tview.TableCell {
 		SetSelectable(false)
 }
 
-func (t *TTable) Update(headers []string, rows [][]string) {
+// Update shows rows, where ids[i] identifies rows[i] to the callbacks
+func (t *TTable) Update(headers []string, rows [][]string, ids []string) {
 	t.Table.Clear()
 
 	// Add headers and updates style
@@ -222,6 +222,9 @@ func (t *TTable) Update(headers []string, rows [][]string) {
 		for j := range rows[i] {
 			name := misc.PadString(rows[i][j])
 			cell := tview.NewTableCell(name)
+			if j == 0 {
+				cell.SetReference(ids[i])
+			}
 			t.Table.SetCell(i+1, j, cell)
 			t.SetRowSelect(i + 1)
 		}
@@ -234,16 +237,25 @@ func (t *TTable) UpdateRowStyle() {
 	}
 }
 
-func (t *TTable) ToggleSelectCurrentRow(name string) {
-	index := -1
+func (t *TTable) ToggleSelectCurrentRow(id string) {
 	for row := 1; row < t.Table.GetRowCount(); row++ {
-		cell := strings.TrimSpace(t.Table.GetCell(row, 0).Text)
-		if cell == name {
-			index = row
-			break
+		if t.rowID(row) == id {
+			t.SetRowSelect(row)
+			return
 		}
 	}
-	t.SetRowSelect(index)
+}
+
+// rowID returns the ID of row, or "" for the header
+func (t *TTable) rowID(row int) string {
+	id, _ := t.Table.GetCell(row, 0).GetReference().(string)
+	return id
+}
+
+// selectedID returns the ID of the selected row, or "" if there's none
+func (t *TTable) selectedID() string {
+	row, _ := t.Table.GetSelection()
+	return t.rowID(row)
 }
 
 func (t *TTable) SetRowSelect(row int) {
@@ -253,8 +265,7 @@ func (t *TTable) SetRowSelect(row int) {
 		return
 	}
 
-	name := strings.TrimSpace(t.Table.GetCell(row, 0).Text)
-	isSelected := t.IsRowSelected(name)
+	isSelected := t.IsRowSelected(t.rowID(row))
 	isFocused := row == focusedRow
 
 	style := tcell.StyleDefault

@@ -85,8 +85,8 @@ func CreateServersData(
 		title = fmt.Sprintf("Servers (%d)", len(servers))
 	}
 
-	rows := s.getTableRows()
-	serverTable := s.CreateServersTable(selectEnabled, title, headers, rows)
+	rows, ids := s.getTableRows()
+	serverTable := s.CreateServersTable(selectEnabled, title, headers, rows, ids)
 	s.ServerTableView = serverTable
 
 	nodes := s.getServerTreeHierarchy()
@@ -133,6 +133,7 @@ func (s *TServer) CreateServersTable(
 	title string,
 	headers []string,
 	rows [][]string,
+	ids []string,
 ) *components.TTable {
 	table := &components.TTable{
 		Title:         title,
@@ -141,7 +142,7 @@ func (s *TServer) CreateServersTable(
 		FilterValue:   s.serverFilterValue,
 	}
 	table.Create()
-	table.Update(headers, rows)
+	table.Update(headers, rows, ids)
 
 	// Methods
 	table.IsRowSelected = func(name string) bool {
@@ -258,15 +259,18 @@ func (s *TServer) CreateServersTree(
 	return tree
 }
 
-func (s *TServer) getTableRows() [][]string {
+// getTableRows returns the rows of the shown servers and their names
+func (s *TServer) getTableRows() ([][]string, []string) {
 	var rows = make([][]string, len(s.ServersFiltered))
+	var ids = make([]string, len(s.ServersFiltered))
 	for i, server := range s.ServersFiltered {
 		rows[i] = make([]string, len(s.Headers))
 		for j, header := range s.Headers {
 			rows[i][j] = server.GetValue(header, 0)
 		}
+		ids[i] = server.Name
 	}
-	return rows
+	return rows, ids
 }
 
 // getServerTreeHierarchy groups servers by common IP prefix or hostname domain
@@ -524,8 +528,8 @@ func (s *TServer) filterServers() {
 	s.ServersFiltered = finalServers
 
 	// Table
-	rows := s.getTableRows()
-	s.ServerTableView.Update(s.Headers, rows)
+	rows, ids := s.getTableRows()
+	s.ServerTableView.Update(s.Headers, rows, ids)
 	s.ServerTableView.Table.ScrollToBeginning()
 	s.ServerTableView.Table.Select(1, 0)
 

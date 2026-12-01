@@ -529,26 +529,6 @@ func (c *Config) GetTask(id string) (*Task, error) {
 	return nil, &core.TaskNotFound{IDs: []string{id}}
 }
 
-// GetTaskByNameOrID resolves a task by its ID (the canonical invocation key,
-// i.e. the YAML map key) or, failing that, by its display Name. The two can
-// differ when a task sets an explicit `name:`. The TUI table keys rows by the
-// displayed Name while the tree keys by ID, so lookups originating from the UI
-// must accept either. ID is matched first since it is unique.
-func (c *Config) GetTaskByNameOrID(s string) (*Task, error) {
-	for _, task := range c.Tasks {
-		if s == task.ID {
-			return &task, nil
-		}
-	}
-	for _, task := range c.Tasks {
-		if s == task.Name {
-			return &task, nil
-		}
-	}
-
-	return nil, &core.TaskNotFound{IDs: []string{s}}
-}
-
 type TaskStatus int64
 
 const (
