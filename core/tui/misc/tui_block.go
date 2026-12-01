@@ -71,7 +71,7 @@ type SubTaskInfo struct {
 }
 
 // FormatTaskBlock formats a task description in mani-style block format
-func FormatTaskBlock(name, desc, cmd string, local bool, tty bool, attach bool, workDir string, shell string, envs []string, tags []string, subTasks []SubTaskInfo, spec, target, theme string) string {
+func FormatTaskBlock(name, desc, cmd string, local bool, tty bool, attach bool, localDir string, remoteDir string, shell string, envs []string, tags []string, subTasks []SubTaskInfo, spec, target, theme string) string {
 	output := "\n"
 
 	output += FormatKeyValue(false, "", "name", ":", name, nil)
@@ -84,8 +84,12 @@ func FormatTaskBlock(name, desc, cmd string, local bool, tty bool, attach bool, 
 	output += FormatKeyValue(false, "", "tty", ":", strconv.FormatBool(tty), BoolPtr(tty))
 	output += FormatKeyValue(false, "", "attach", ":", strconv.FormatBool(attach), BoolPtr(attach))
 
-	if workDir != "" {
-		output += FormatKeyValue(false, "", "work_dir", ":", workDir, nil)
+	if localDir != "" {
+		output += FormatKeyValue(false, "", "local_dir", ":", localDir, nil)
+	}
+
+	if remoteDir != "" {
+		output += FormatKeyValue(false, "", "remote_dir", ":", remoteDir, nil)
 	}
 
 	if shell != "" {
@@ -155,7 +159,7 @@ func FormatTaskBlock(name, desc, cmd string, local bool, tty bool, attach bool, 
 }
 
 // FormatServerBlock formats a server description in mani-style block format
-func FormatServerBlock(name, desc, host, user string, port uint16, local bool, tags []string, bastions []string, identityFile string, workDir string) string {
+func FormatServerBlock(name, desc, host, user string, port uint16, local bool, tags []string, bastions []string, identityFile string, localDir string, remoteDir string) string {
 	output := "\n"
 
 	output += FormatKeyValue(false, "", "name", ":", name, nil)
@@ -184,8 +188,12 @@ func FormatServerBlock(name, desc, host, user string, port uint16, local bool, t
 		}
 	}
 
-	if workDir != "" {
-		output += FormatKeyValue(false, "", "work_dir", ":", workDir, nil)
+	if localDir != "" {
+		output += FormatKeyValue(false, "", "local_dir", ":", localDir, nil)
+	}
+
+	if remoteDir != "" {
+		output += FormatKeyValue(false, "", "remote_dir", ":", remoteDir, nil)
 	}
 
 	if len(tags) > 0 {

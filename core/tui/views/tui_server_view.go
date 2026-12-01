@@ -612,7 +612,8 @@ func (s *TServer) showServerDescModal(name string) {
 		server.Tags,
 		bastions,
 		identityFile,
-		server.WorkDir,
+		server.LocalDir,
+		server.RemoteDir,
 	)
 	components.OpenTextModal("server-description-modal", description, server.Name)
 }

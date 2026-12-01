@@ -342,7 +342,8 @@ func (e *TExecPage) describeServer() {
 		fullServer.Tags,
 		bastions,
 		identityFile,
-		fullServer.WorkDir,
+		fullServer.LocalDir,
+		fullServer.RemoteDir,
 	)
 	components.OpenTextModal("describe-modal", description, fullServer.Name)
 }

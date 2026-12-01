@@ -671,7 +671,8 @@ func (r *TRunPage) describeTask() {
 		fullTask.Local,
 		fullTask.TTY,
 		fullTask.Attach,
-		fullTask.WorkDir,
+		fullTask.LocalDir,
+		fullTask.RemoteDir,
 		fullTask.Shell,
 		fullTask.Envs,
 		fullTask.Target.Tags,
@@ -744,7 +745,8 @@ func (r *TRunPage) describeServer() {
 		fullServer.Tags,
 		bastions,
 		identityFile,
-		fullServer.WorkDir,
+		fullServer.LocalDir,
+		fullServer.RemoteDir,
 	)
 	components.OpenTextModal("describe-modal", description, fullServer.Name)
 }
