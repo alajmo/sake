@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"os"
-
 	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
 	"github.com/alajmo/sake/core/tui/components"
@@ -29,9 +27,9 @@ func RunTui(config *dao.Config, options ConfigOptions, reload bool) {
 		WatchFiles(app, config.Path)
 	}
 
-	if err := app.Run(); err != nil {
-		os.Exit(1)
-	}
+	// Such as a terminal that can't be used
+	err = app.Run()
+	core.CheckIfError(err)
 }
 
 type App struct {
