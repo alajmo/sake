@@ -27,24 +27,36 @@ func EmptySearch() {
 	misc.Search.SetText("")
 }
 
+// SearchInTable selects the next cell, in direction, that contains query. It
+// skips the header rows, and an empty query (a cleared search) selects nothing.
 func SearchInTable(table *tview.Table, query string, lastFoundRow, lastFoundCol *int, direction int) {
 	query = strings.ToLower(query)
 	rowCount := table.GetRowCount()
 	colCount := table.GetColumnCount()
-	startRow := *lastFoundRow
+	// The header rows, which can't be selected
+	headerRows := 0
+	for headerRows < rowCount && table.GetCell(headerRows, 0).NotSelectable {
+		headerRows++
+	}
 
-	if startRow == -1 {
-		startRow = 0
+	if query == "" || rowCount <= headerRows {
+		*lastFoundRow, *lastFoundCol = -1, -1
+		return
+	}
+
+	startRow := *lastFoundRow
+	if startRow < headerRows {
+		startRow = headerRows
 	} else {
 		startRow += direction
 	}
 
 	searchRow := startRow
-	for i := 0; i < rowCount; i++ {
-		if searchRow < 0 {
+	for i := headerRows; i < rowCount; i++ {
+		if searchRow < headerRows {
 			searchRow = rowCount - 1
 		} else if searchRow >= rowCount {
-			searchRow = 0
+			searchRow = headerRows
 		}
 
 		for col := 0; col < colCount; col++ {
@@ -65,6 +77,10 @@ func SearchInTable(table *tview.Table, query string, lastFoundRow, lastFoundCol 
 
 func SearchInList(list *tview.List, query string, lastFoundIndex *int, direction int) {
 	query = strings.ToLower(query)
+	if query == "" {
+		*lastFoundIndex = -1
+		return
+	}
 	itemCount := list.GetItemCount()
 	startIndex := *lastFoundIndex
 
@@ -98,6 +114,10 @@ func SearchInList(list *tview.List, query string, lastFoundIndex *int, direction
 
 func SearchInTree(tree *tview.TreeView, query string, lastFoundIndex *int, direction int) {
 	query = strings.ToLower(query)
+	if query == "" {
+		*lastFoundIndex = -1
+		return
+	}
 
 	// Get all selectable nodes
 	var nodes []*tview.TreeNode
