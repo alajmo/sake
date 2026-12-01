@@ -39,6 +39,11 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 		NoPrompt:      true,
 	}
 
+	if err := runner.SetKnownHostsFile(""); err != nil {
+		_, _ = fmt.Fprintf(writer, "[red]Error setting the known hosts file: %s[-]\n", misc.Escape(err.Error()))
+		return
+	}
+
 	// Evaluate config env
 	configEnv, err := dao.EvaluateEnv(config.Envs)
 	if err != nil {

@@ -11,6 +11,10 @@ import (
 )
 
 func RunTui(config *dao.Config, reload bool) {
+	// Expand the servers of inventory scripts, as `sake run` does
+	err := config.ParseInventory([]string{})
+	core.CheckIfError(err)
+
 	app := NewApp(config)
 
 	if reload {
@@ -44,6 +48,9 @@ func (app *App) Run() error {
 func (app *App) Reload() {
 	// Read + parse the config off the event loop so disk I/O does not block the UI.
 	config, configErr := dao.ReadConfig(app.Path, "", "", false)
+	if configErr == nil {
+		configErr = config.ParseInventory([]string{})
+	}
 	if configErr != nil {
 		// A transient bad save while editing the watched file must not kill the
 		// TUI. Surface the parse error and keep the previously loaded config.

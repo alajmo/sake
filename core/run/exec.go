@@ -100,7 +100,7 @@ func (run *Run) RunTask(
 	servers := run.Servers
 	task := run.Task
 
-	err := run.setKnownHostsFile(runFlags.KnownHostsFile)
+	err := run.SetKnownHostsFile(runFlags.KnownHostsFile)
 	if err != nil {
 		return err
 	}
@@ -936,7 +936,9 @@ func (run *Run) CheckTaskNoColor() {
 	}
 }
 
-func (run *Run) setKnownHostsFile(knownHostsFileFlag string) error {
+// SetKnownHostsFile sets the known hosts file from the flag, or else the
+// SAKE_KNOWN_HOSTS_FILE environment variable, or keeps the config's
+func (run *Run) SetKnownHostsFile(knownHostsFileFlag string) error {
 	if knownHostsFileFlag != "" {
 		run.Config.KnownHostsFile = knownHostsFileFlag
 		return nil
