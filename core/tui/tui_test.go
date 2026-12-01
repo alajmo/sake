@@ -95,3 +95,36 @@ func TestWatchFilesError(t *testing.T) {
 		t.Error("watching a missing file gives no error")
 	}
 }
+
+// A reload doesn't write misc.App, which a run's goroutine reads (go test -race
+// reports it)
+func TestRebuildKeepsAppForRuns(t *testing.T) {
+	dir := t.TempDir()
+	config := "servers:\n  local:\n    host: localhost\n    local: true\ntasks:\n  hello:\n    cmd: echo hello\n"
+	if err := os.WriteFile(filepath.Join(dir, "sake.yaml"), []byte(config), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "user-config.yaml"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{Path: filepath.Join(dir, "sake.yaml"), Options: ConfigOptions{UserConfigPath: filepath.Join(dir, "user-config.yaml")}}
+	read, err := app.readConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app = NewApp(&read, app.Options)
+
+	// Like a run's goroutine
+	done := make(chan bool)
+	go func() {
+		defer close(done)
+		for range 100 {
+			if misc.App != app.App {
+				t.Error("misc.App isn't the app")
+				return
+			}
+		}
+	}()
+	app.rebuild(&read)
+	<-done
+}

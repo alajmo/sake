@@ -71,6 +71,9 @@ func NewApp(config *dao.Config, options ConfigOptions) *App {
 		Path:    config.Path,
 		Options: options,
 	}
+	// Set once: a run's goroutine and the output's draw timer read it, also
+	// during a reload
+	misc.App = app.App
 	app.setupApp(config)
 
 	return app
@@ -140,7 +143,6 @@ func (app *App) setupApp(config *dao.Config) {
 	serverTags := config.GetTags()
 
 	// Create pages
-	misc.App = app.App
 	misc.Pages, app.pages = createPages(servers, serverTags, tasks)
 
 	// Global input handling
