@@ -4,6 +4,7 @@ package tui
 
 import (
 	"os"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"testing"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+
+	"github.com/alajmo/sake/core/tui/misc"
 )
 
 // Closing the terminal (SIGHUP) stops the TUI like q, so that RunTui stops
@@ -63,5 +66,54 @@ func TestStopOnSignalsDuringStart(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		app.App.Stop()
 		t.Fatal("the TUI doesn't stop for a signal that came while it started")
+	}
+}
+
+// Reloads apply in turn: a slow reload of an older config doesn't replace a
+// newer one
+func TestReloadsInTurn(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sake.yaml")
+	userConfig := filepath.Join(dir, "user-config.yaml")
+	write := func(config string) {
+		if err := os.WriteFile(path, []byte(config), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("tasks:\n  start:\n    cmd: echo start\n")
+	if err := os.WriteFile(userConfig, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	app := &App{Path: path, Options: ConfigOptions{UserConfigPath: userConfig}}
+	config, err := app.readConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app = NewApp(&config, app.Options)
+	app.App.SetScreen(tcell.NewSimulationScreen(""))
+	started := make(chan bool)
+	var once sync.Once
+	app.App.SetAfterDrawFunc(func(tcell.Screen) { once.Do(func() { close(started) }) })
+	go func() { _ = app.Run() }()
+	t.Cleanup(app.App.Stop)
+	<-started
+
+	// The first version's inventory script takes a second
+	write("servers:\n  inv:\n    inventory: sleep 1; echo 10.0.0.1\ntasks:\n  first:\n    cmd: echo first\n")
+	var first sync.WaitGroup
+	first.Add(1)
+	go func() {
+		defer first.Done()
+		app.Reload()
+	}()
+
+	time.Sleep(200 * time.Millisecond)
+	write("tasks:\n  second:\n    cmd: echo second\n")
+	app.Reload()
+	first.Wait()
+
+	if _, err := misc.Config.GetTask("second"); err != nil {
+		t.Errorf("the TUI doesn't show the newest config: %v", err)
 	}
 }

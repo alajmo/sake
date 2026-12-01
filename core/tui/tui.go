@@ -3,6 +3,7 @@ package tui
 import (
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"github.com/alajmo/sake/core"
@@ -85,6 +86,11 @@ type App struct {
 
 	// The pages shown, whose state a reload keeps
 	pages *tuiPages
+
+	// Held by a reload from reading the config until the UI shows it, so that
+	// reloads (F5, --reload, after editing) apply in turn, each reading the
+	// config when its turn comes
+	reloadMu sync.Mutex
 }
 
 func NewApp(config *dao.Config, options ConfigOptions) *App {
@@ -116,7 +122,12 @@ func (app *App) readConfig() (dao.Config, error) {
 	return config, err
 }
 
+// Reload reads the config and shows it. It must not run on the event loop,
+// as it waits for it.
 func (app *App) Reload() {
+	app.reloadMu.Lock()
+	defer app.reloadMu.Unlock()
+
 	// Read + parse the config off the event loop so disk I/O does not block the UI.
 	config, configErr := app.readConfig()
 	if configErr != nil {
