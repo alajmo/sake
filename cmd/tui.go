@@ -38,6 +38,7 @@ a task on the server with ` + "`sake run`" + ` first.`,
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		},
+		DisableAutoGenTag: true,
 	}
 
 	cmd.Flags().BoolVar(&reload, "reload", false, "auto-reload on config file changes")
