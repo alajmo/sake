@@ -107,8 +107,9 @@ func (t *TOutput) Clear() {
 	t.Output.Clear()
 }
 
+// Write adds text, in the view's markup, to the output
 func (t *TOutput) Write(text string) {
-	t.Output.SetText(text)
+	_, _ = t.Output.Write([]byte(text))
 }
 
 func (t *TOutput) GetWriter() *misc.ThreadSafeWriter {
