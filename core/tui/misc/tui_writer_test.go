@@ -51,6 +51,8 @@ func TestEscapeWriterWithANSI(t *testing.T) {
 		{"[a\x1bc[]\n", "[a[]\n"},
 		// A hyperlink isn't shown
 		{"\x1b]8;;https://example.com\x1b\\[link]\x1b]8;;\x1b\\\n", "[link]\n"},
+		// Characters of 2, 3 and 4 bytes, split anywhere
+		{"é [✓] 日本 😀\n", "é [✓] 日本 😀\n"},
 	}
 
 	for _, tt := range tests {
@@ -66,6 +68,16 @@ func TestEscapeWriterWithANSI(t *testing.T) {
 			if shown := view.GetText(true); shown != tt.want {
 				t.Errorf("%q split at %d is shown as %q, want %q", tt.in, i, shown, tt.want)
 			}
+		}
+
+		// One byte per write
+		view := tview.NewTextView().SetDynamicColors(true)
+		writer := NewEscapeWriter(tview.ANSIWriter(view))
+		for i := range len(tt.in) {
+			_, _ = writer.Write([]byte{tt.in[i]})
+		}
+		if shown := view.GetText(true); shown != tt.want {
+			t.Errorf("%q written a byte at a time is shown as %q, want %q", tt.in, shown, tt.want)
 		}
 	}
 }

@@ -86,14 +86,17 @@ const (
 // "[" and a "]" as a tag or an escaped tag, across lines too. EscapeWriter adds
 // a "[" before each such "]", which the view then drops.
 //
-// The state is kept across writes, as io.Copy can split a tag or an escape
-// sequence, and the writer is safe for concurrent use.
+// The state is kept across writes, as io.Copy can split a tag, an escape
+// sequence or a character, and the writer is safe for concurrent use.
+// ANSIWriter decodes each write on its own, so the bytes of a character split
+// across writes are held back until the rest arrives.
 type EscapeWriter struct {
-	writer io.Writer
-	mutex  sync.Mutex
-	ansi   int
-	tag    int
-	buf    []byte
+	writer  io.Writer
+	mutex   sync.Mutex
+	ansi    int
+	tag     int
+	buf     []byte
+	partial []byte // The start of a character split across writes
 }
 
 // NewEscapeWriter returns an EscapeWriter that writes to writer
@@ -114,15 +117,26 @@ func (w *EscapeWriter) Write(p []byte) (int, error) {
 	w.mutex.Lock()
 	defer w.mutex.Unlock()
 
+	data := p
+	if len(w.partial) > 0 {
+		data = append(w.partial, p...)
+		w.partial = nil
+	}
+
 	w.buf = w.buf[:0]
-	for i := 0; i < len(p); {
+	for i := 0; i < len(data); {
+		if !utf8.FullRune(data[i:]) {
+			w.partial = append([]byte(nil), data[i:]...)
+			break
+		}
+
 		// Decode as ANSIWriter does, so both see the same characters
-		r, size := utf8.DecodeRune(p[i:])
+		r, size := utf8.DecodeRune(data[i:])
 		if r == ']' && w.ansi == ansiText && w.tag == tagPending {
 			w.buf = append(w.buf, '[')
 		}
 		w.step(r)
-		w.buf = append(w.buf, p[i:i+size]...)
+		w.buf = append(w.buf, data[i:i+size]...)
 		i += size
 	}
 
