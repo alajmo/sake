@@ -30,17 +30,36 @@ type LocalhostClient struct {
 // ownGroupCmds are the running commands started in their own process group
 var ownGroupCmds = struct {
 	sync.Mutex
-	cmds map[*exec.Cmd]bool
+	cmds    map[*exec.Cmd]bool
+	stopped bool // StopLocalCommands ran, as sake is quitting
 }{cmds: make(map[*exec.Cmd]bool)}
 
 // StopLocalCommands stops the running local commands that were started in
-// their own process group, with the processes they started
+// their own process group, with the processes they started. As sake is
+// quitting, no more such commands start after it.
 func StopLocalCommands() {
 	ownGroupCmds.Lock()
 	defer ownGroupCmds.Unlock()
+	ownGroupCmds.stopped = true
 	for cmd := range ownGroupCmds.cmds {
 		stopProcessGroup(cmd)
 	}
+}
+
+// startOwnGroup starts cmd, in its own process group, unless sake is quitting
+func startOwnGroup(cmd *exec.Cmd) error {
+	ownGroupCmds.Lock()
+	defer ownGroupCmds.Unlock()
+	if ownGroupCmds.stopped {
+		return errors.New("sake is quitting")
+	}
+
+	setOwnProcessGroup(cmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	ownGroupCmds.cmds[cmd] = true
+	return nil
 }
 
 type LocalSession struct {
@@ -119,17 +138,12 @@ func (c *LocalhostClient) Run(i int, env []string, workDir string, shell string,
 	}
 
 	if c.OwnProcessGroup {
-		setOwnProcessGroup(cmd)
+		err = startOwnGroup(cmd)
+	} else {
+		err = cmd.Start()
 	}
-
-	if err := c.Sessions[i].cmd.Start(); err != nil {
+	if err != nil {
 		return err
-	}
-
-	if c.OwnProcessGroup {
-		ownGroupCmds.Lock()
-		ownGroupCmds.cmds[cmd] = true
-		ownGroupCmds.Unlock()
 	}
 
 	c.Sessions[i].running = true

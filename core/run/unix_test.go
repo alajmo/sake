@@ -76,6 +76,7 @@ func TestStopLocalCommands(t *testing.T) {
 		_ = other.Wait(0)
 	})
 	client, sleep := startSleeper(t, true)
+	t.Cleanup(resetStopLocalCommands)
 
 	StopLocalCommands()
 
@@ -95,6 +96,19 @@ func TestStopLocalCommands(t *testing.T) {
 	if !alive(otherSleep) {
 		t.Error("a command not in its own process group is stopped")
 	}
+
+	// sake is quitting, so no more commands start
+	if err := client.Run(0, nil, "", "sh -c", "true"); err == nil {
+		_ = client.Wait(0)
+		t.Error("a command starts after StopLocalCommands")
+	}
+}
+
+// resetStopLocalCommands lets commands start again after StopLocalCommands
+func resetStopLocalCommands() {
+	ownGroupCmds.Lock()
+	ownGroupCmds.stopped = false
+	ownGroupCmds.Unlock()
 }
 
 // A command in its own process group is in its own session too, without
@@ -104,6 +118,7 @@ func TestOwnProcessGroupSession(t *testing.T) {
 	t.Cleanup(func() {
 		StopLocalCommands()
 		_ = client.Wait(0)
+		resetStopLocalCommands()
 	})
 
 	pid := client.Sessions[0].cmd.Process.Pid

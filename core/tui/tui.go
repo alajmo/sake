@@ -1,6 +1,10 @@
 package tui
 
 import (
+	"os"
+	"os/signal"
+	"syscall"
+
 	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
 	"github.com/alajmo/sake/core/run"
@@ -29,6 +33,10 @@ func RunTui(config *dao.Config, options ConfigOptions, reload bool) {
 		core.CheckIfError(err)
 	}
 
+	// Closing the terminal (SIGHUP), or a kill, quits like q does, so a run's
+	// local commands are stopped too
+	stopOnSignals(app)
+
 	// Such as a terminal that can't be used
 	err = app.Run()
 
@@ -36,6 +44,16 @@ func RunTui(config *dao.Config, options ConfigOptions, reload bool) {
 	// `sake run`. The TUI's raw terminal doesn't send them Ctrl-C.
 	run.StopLocalCommands()
 	core.CheckIfError(err)
+}
+
+// stopOnSignals stops app on a hangup, termination or interrupt signal
+func stopOnSignals(app *App) {
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGHUP, syscall.SIGTERM, os.Interrupt)
+	go func() {
+		<-signals
+		app.App.Stop()
+	}()
 }
 
 type App struct {
