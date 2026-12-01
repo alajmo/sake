@@ -152,6 +152,7 @@ func CreateExecPage(
 			e.execCommand()
 			return nil
 		case tcell.KeyCtrlO:
+			e.spec.ShowSpec(views.DefaultSpec())
 			components.OpenModal("spec-modal", "Options", e.spec.View, 35, 14)
 			return nil
 		case tcell.KeyTab:
@@ -350,7 +351,8 @@ func (e *TExecPage) runCommand(command string, servers []dao.Server, writer io.W
 				Cmd:  command,
 			},
 		},
-		Spec:  dao.DEFAULT_SPEC,
+		// The spec `sake exec` uses
+		Spec:  views.DefaultSpec(),
 		Theme: dao.DEFAULT_THEME,
 	}
 

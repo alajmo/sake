@@ -14,17 +14,26 @@ type TToggleText struct {
 	Label1   string
 	Label2   string
 	TextView *tview.TextView
+
+	// Called after the user toggles the value [optional]
+	OnChange func()
+}
+
+// Refresh shows Value, after it's changed elsewhere
+func (t *TToggleText) Refresh() {
+	if *t.Value == t.Option1 {
+		t.TextView.SetText(t.Label1)
+	} else {
+		t.TextView.SetText(t.Label2)
+	}
 }
 
 // Create initializes the toggle text view
 func (t *TToggleText) Create() {
 	textview := tview.NewTextView()
 	textview.SetTitle("")
-	if *t.Value == t.Option1 {
-		textview.SetText(t.Label1)
-	} else {
-		textview.SetText(t.Label2)
-	}
+	t.TextView = textview
+	t.Refresh()
 	textview.SetSize(1, 22)
 	textview.SetBorder(false)
 	textview.SetBorderPadding(0, 0, 0, 0)
@@ -37,6 +46,9 @@ func (t *TToggleText) Create() {
 		} else {
 			*t.Value = t.Option1
 			textview.SetText(t.Label1)
+		}
+		if t.OnChange != nil {
+			t.OnChange()
 		}
 	}
 
@@ -66,7 +78,6 @@ func (t *TToggleText) Create() {
 		textview.SetBackgroundColor(misc.STYLE_ITEM.Bg)
 	})
 
-	t.TextView = textview
 }
 
 // TToggleThree is a toggle component that cycles through three options
@@ -79,20 +90,29 @@ type TToggleThree struct {
 	Label2   string
 	Label3   string
 	TextView *tview.TextView
+
+	// Called after the user changes the value [optional]
+	OnChange func()
+}
+
+// Refresh shows Value, after it's changed elsewhere
+func (t *TToggleThree) Refresh() {
+	switch *t.Value {
+	case t.Option1:
+		t.TextView.SetText(t.Label1)
+	case t.Option2:
+		t.TextView.SetText(t.Label2)
+	default:
+		t.TextView.SetText(t.Label3)
+	}
 }
 
 // Create initializes the toggle three view
 func (t *TToggleThree) Create() {
 	textview := tview.NewTextView()
 	textview.SetTitle("")
-	switch *t.Value {
-	case t.Option1:
-		textview.SetText(t.Label1)
-	case t.Option2:
-		textview.SetText(t.Label2)
-	default:
-		textview.SetText(t.Label3)
-	}
+	t.TextView = textview
+	t.Refresh()
 	textview.SetSize(1, 22)
 	textview.SetBorder(false)
 	textview.SetBorderPadding(0, 0, 0, 0)
@@ -110,6 +130,9 @@ func (t *TToggleThree) Create() {
 			*t.Value = t.Option1
 			textview.SetText(t.Label1)
 		}
+		if t.OnChange != nil {
+			t.OnChange()
+		}
 	}
 
 	textview.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
@@ -138,5 +161,4 @@ func (t *TToggleThree) Create() {
 		textview.SetBackgroundColor(misc.STYLE_ITEM.Bg)
 	})
 
-	t.TextView = textview
 }

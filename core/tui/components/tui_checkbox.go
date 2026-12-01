@@ -5,8 +5,9 @@ import (
 	"github.com/rivo/tview"
 )
 
-// Checkbox creates a styled checkbox component
-func Checkbox(label string, checked *bool, onFocus func(), onBlur func()) *tview.Checkbox {
+// Checkbox creates a styled checkbox component for checked. onChange is
+// called after checked changes, also from SetChecked.
+func Checkbox(label string, checked *bool, onFocus func(), onBlur func(), onChange func()) *tview.Checkbox {
 	checkbox := tview.NewCheckbox().SetLabel(" " + label + " ")
 	checkbox.SetChecked(*checked)
 	checkbox.SetCheckedStyle(misc.STYLE_ITEM_SELECTED.Style)
@@ -49,7 +50,8 @@ func Checkbox(label string, checked *bool, onFocus func(), onBlur func()) *tview
 		} else {
 			checkbox.SetLabelStyle(misc.STYLE_ITEM.Style)
 		}
-		*checked = !*checked
+		*checked = isChecked
+		onChange()
 	})
 
 	return checkbox

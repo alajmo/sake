@@ -115,6 +115,7 @@ func CreateRunPage(
 			misc.RunLastFocus = nextPrimitive
 			return nil
 		case tcell.KeyCtrlO:
+			r.spec.ShowSpec(r.optionsSpec())
 			components.OpenModal("spec-modal", "Options", r.spec.View, 35, 14)
 			return nil
 		case tcell.KeyCtrlX:
@@ -362,6 +363,15 @@ func (r *TRunPage) runTasks() {
 		}
 		misc.App.QueueUpdateDraw(func() {})
 	}()
+}
+
+// optionsSpec returns the spec the Options view shows: the first selected
+// task's, else the default spec
+func (r *TRunPage) optionsSpec() dao.Spec {
+	if tasks := r.taskData.GetSelectedTaskObjects(); len(tasks) > 0 {
+		return tasks[0].Spec
+	}
+	return views.DefaultSpec()
 }
 
 func (r *TRunPage) describeItem() {

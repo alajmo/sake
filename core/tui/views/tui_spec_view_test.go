@@ -1,0 +1,59 @@
+package views
+
+import (
+	"testing"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
+
+	"github.com/alajmo/sake/core"
+	"github.com/alajmo/sake/core/dao"
+)
+
+// The Options view shows the task's spec, keeps the options the user changes,
+// and only those become flags
+func TestSpecViewShowsTaskSpec(t *testing.T) {
+	spec := CreateSpecView()
+	// The checkboxes, in the order of the view
+	ignoreErrors := spec.View.GetItem(3).(*tview.Checkbox)
+	anyErrorsFatal := spec.View.GetItem(7).(*tview.Checkbox)
+
+	taskSpec := dao.DEFAULT_SPEC
+	taskSpec.Output = "json"
+	taskSpec.Strategy = "free"
+	taskSpec.IgnoreErrors = true
+	taskSpec.AnyErrorsFatal = false
+	spec.ShowSpec(taskSpec)
+
+	if spec.Output != "table" || spec.Strategy != "free" || !spec.IgnoreErrors || spec.AnyErrorsFatal {
+		t.Errorf("view shows %+v, want the task's spec", *spec)
+	}
+	if !ignoreErrors.IsChecked() || anyErrorsFatal.IsChecked() {
+		t.Error("checkboxes don't show the task's spec")
+	}
+	if _, setRunFlags := spec.Flags(); *setRunFlags != (core.SetRunFlags{}) {
+		t.Errorf("unchanged view sets flags %+v", *setRunFlags)
+	}
+
+	// The user unchecks Ignore Errors
+	ignoreErrors.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone), func(tview.Primitive) {})
+	if spec.IgnoreErrors || !spec.Changed.IgnoreErrors {
+		t.Errorf("unchecking Ignore Errors gives %v, changed %v", spec.IgnoreErrors, spec.Changed.IgnoreErrors)
+	}
+
+	// Another task's spec, which ignores errors too
+	otherSpec := dao.DEFAULT_SPEC
+	otherSpec.IgnoreErrors = true
+	spec.ShowSpec(otherSpec)
+	if spec.IgnoreErrors || ignoreErrors.IsChecked() {
+		t.Error("view doesn't keep Ignore Errors unchecked")
+	}
+	if spec.Output != "text" || !spec.AnyErrorsFatal || !anyErrorsFatal.IsChecked() {
+		t.Errorf("view shows %+v, want the other task's spec for the unchanged options", *spec)
+	}
+
+	runFlags, setRunFlags := spec.Flags()
+	if *setRunFlags != (core.SetRunFlags{IgnoreErrors: true}) || runFlags.IgnoreErrors || runFlags.Output != "" || runFlags.Strategy != "" {
+		t.Errorf("flags are %+v, %+v, want only Ignore Errors off", *runFlags, *setRunFlags)
+	}
+}

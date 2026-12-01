@@ -1,6 +1,7 @@
 package views
 
 import (
+	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
 	"github.com/alajmo/sake/core/tui/components"
 	"github.com/alajmo/sake/core/tui/misc"
@@ -8,12 +9,14 @@ import (
 	"github.com/rivo/tview"
 )
 
-// TSpec holds the execution options for the TUI
+// TSpec holds the run options of the Options view. The view shows the spec of
+// the task to run (see ShowSpec), and the options changed in it override the
+// task's spec, as flags do with `sake run` (see Flags).
 type TSpec struct {
 	View  *tview.Flex
 	items []*tview.Box
 
-	// Options
+	// Options, as shown
 	Output            string
 	Strategy          string
 	ClearBeforeRun    bool
@@ -22,22 +25,121 @@ type TSpec struct {
 	OmitEmptyRows     bool
 	OmitEmptyColumns  bool
 	AnyErrorsFatal    bool
+
+	// The options changed in the view
+	Changed TSpecOptions
+
+	// Shows the options in the controls
+	refresh func()
+	// Set while refresh sets the controls, which isn't a change
+	refreshing bool
+}
+
+// TSpecOptions has a field for each option of the Options view that applies
+// to the task's spec
+type TSpecOptions struct {
+	Output            bool
+	Strategy          bool
+	IgnoreErrors      bool
+	IgnoreUnreachable bool
+	OmitEmptyRows     bool
+	OmitEmptyColumns  bool
+	AnyErrorsFatal    bool
+}
+
+// ViewOutput returns the output the TUI shows for a spec's output: a table
+// for the outputs `sake run` prints in a table, else text
+func ViewOutput(output string) string {
+	switch output {
+	case "table", "table-1", "table-2", "table-3", "table-4", "html", "markdown", "json", "csv", "none":
+		return "table"
+	default:
+		return "text"
+	}
+}
+
+// DefaultSpec returns the spec named default, which `sake exec` uses
+func DefaultSpec() dao.Spec {
+	if misc.Config != nil {
+		if spec, err := misc.Config.GetSpec("default"); err == nil {
+			return *spec
+		}
+	}
+	return dao.DEFAULT_SPEC
+}
+
+// ShowSpec shows the options of taskSpec, the spec of the task to run, except
+// the options changed in the view
+func (spec *TSpec) ShowSpec(taskSpec dao.Spec) {
+	if !spec.Changed.Output {
+		spec.Output = ViewOutput(taskSpec.Output)
+	}
+	if !spec.Changed.Strategy {
+		spec.Strategy = taskSpec.Strategy
+	}
+	if !spec.Changed.IgnoreErrors {
+		spec.IgnoreErrors = taskSpec.IgnoreErrors
+	}
+	if !spec.Changed.IgnoreUnreachable {
+		spec.IgnoreUnreachable = taskSpec.IgnoreUnreachable
+	}
+	if !spec.Changed.OmitEmptyRows {
+		spec.OmitEmptyRows = taskSpec.OmitEmptyRows
+	}
+	if !spec.Changed.OmitEmptyColumns {
+		spec.OmitEmptyColumns = taskSpec.OmitEmptyColumns
+	}
+	if !spec.Changed.AnyErrorsFatal {
+		spec.AnyErrorsFatal = taskSpec.AnyErrorsFatal
+	}
+
+	if spec.refresh != nil {
+		spec.refreshing = true
+		spec.refresh()
+		spec.refreshing = false
+	}
+}
+
+// Flags returns the run flags of the options changed in the view, which
+// override the task's spec in run.ParseTask
+func (spec TSpec) Flags() (*core.RunFlags, *core.SetRunFlags) {
+	runFlags := &core.RunFlags{}
+	setRunFlags := &core.SetRunFlags{}
+
+	if spec.Changed.Output {
+		runFlags.Output = spec.Output
+	}
+	if spec.Changed.Strategy {
+		runFlags.Strategy = spec.Strategy
+	}
+	if spec.Changed.IgnoreErrors {
+		runFlags.IgnoreErrors = spec.IgnoreErrors
+		setRunFlags.IgnoreErrors = true
+	}
+	if spec.Changed.IgnoreUnreachable {
+		runFlags.IgnoreUnreachable = spec.IgnoreUnreachable
+		setRunFlags.IgnoreUnreachable = true
+	}
+	if spec.Changed.OmitEmptyRows {
+		runFlags.OmitEmptyRows = spec.OmitEmptyRows
+		setRunFlags.OmitEmptyRows = true
+	}
+	if spec.Changed.OmitEmptyColumns {
+		runFlags.OmitEmptyColumns = spec.OmitEmptyColumns
+		setRunFlags.OmitEmptyColumns = true
+	}
+	if spec.Changed.AnyErrorsFatal {
+		runFlags.AnyErrorsFatal = spec.AnyErrorsFatal
+		setRunFlags.AnyErrorsFatal = true
+	}
+
+	return runFlags, setRunFlags
 }
 
 // CreateSpecView creates the options view with all spec options
 func CreateSpecView() *TSpec {
-	defSpec := dao.DEFAULT_SPEC
-
-	spec := &TSpec{
-		Output:            defSpec.Output,
-		Strategy:          defSpec.Strategy,
-		ClearBeforeRun:    false,
-		IgnoreErrors:      defSpec.IgnoreErrors,
-		IgnoreUnreachable: defSpec.IgnoreUnreachable,
-		OmitEmptyRows:     defSpec.OmitEmptyRows,
-		OmitEmptyColumns:  defSpec.OmitEmptyColumns,
-		AnyErrorsFatal:    defSpec.AnyErrorsFatal,
-	}
+	spec := &TSpec{}
+	spec.ShowSpec(DefaultSpec())
 
 	view := tview.NewFlex().SetDirection(tview.FlexRow)
 	view.SetBorder(false).SetBorderPadding(0, 0, 0, 0)
@@ -46,33 +148,45 @@ func CreateSpecView() *TSpec {
 
 	// Output type toggle (text/table)
 	outputType := &components.TToggleText{
-		Value:   &spec.Output,
-		Option1: "text",
-		Option2: "table",
-		Label1:  " Output: text ",
-		Label2:  " Output: table ",
+		Value:    &spec.Output,
+		Option1:  "text",
+		Option2:  "table",
+		Label1:   " Output: text ",
+		Label2:   " Output: table ",
+		OnChange: func() { spec.Changed.Output = true },
 	}
 	outputType.Create()
 
 	// Strategy toggle (linear/free/host_pinned)
 	strategyType := &components.TToggleThree{
-		Value:   &spec.Strategy,
-		Option1: "linear",
-		Option2: "free",
-		Option3: "host_pinned",
-		Label1:  " Strategy: linear ",
-		Label2:  " Strategy: free ",
-		Label3:  " Strategy: host_pinned ",
+		Value:    &spec.Strategy,
+		Option1:  "linear",
+		Option2:  "free",
+		Option3:  "host_pinned",
+		Label1:   " Strategy: linear ",
+		Label2:   " Strategy: free ",
+		Label3:   " Strategy: host_pinned ",
+		OnChange: func() { spec.Changed.Strategy = true },
 	}
 	strategyType.Create()
 
-	// Checkboxes
-	clearBeforeRun := spec.AddCheckbox("Clear Before Run", &spec.ClearBeforeRun)
-	ignoreErrors := spec.AddCheckbox("Ignore Errors", &spec.IgnoreErrors)
-	ignoreUnreachable := spec.AddCheckbox("Ignore Unreachable", &spec.IgnoreUnreachable)
-	omitEmptyRows := spec.AddCheckbox("Omit Empty Rows", &spec.OmitEmptyRows)
-	omitEmptyColumns := spec.AddCheckbox("Omit Empty Columns", &spec.OmitEmptyColumns)
-	anyErrorsFatal := spec.AddCheckbox("Any Errors Fatal", &spec.AnyErrorsFatal)
+	// Checkboxes. Clear Before Run is the TUI's, not the task's.
+	clearBeforeRun := spec.AddCheckbox("Clear Before Run", &spec.ClearBeforeRun, nil)
+	ignoreErrors := spec.AddCheckbox("Ignore Errors", &spec.IgnoreErrors, &spec.Changed.IgnoreErrors)
+	ignoreUnreachable := spec.AddCheckbox("Ignore Unreachable", &spec.IgnoreUnreachable, &spec.Changed.IgnoreUnreachable)
+	omitEmptyRows := spec.AddCheckbox("Omit Empty Rows", &spec.OmitEmptyRows, &spec.Changed.OmitEmptyRows)
+	omitEmptyColumns := spec.AddCheckbox("Omit Empty Columns", &spec.OmitEmptyColumns, &spec.Changed.OmitEmptyColumns)
+	anyErrorsFatal := spec.AddCheckbox("Any Errors Fatal", &spec.AnyErrorsFatal, &spec.Changed.AnyErrorsFatal)
+
+	spec.refresh = func() {
+		outputType.Refresh()
+		strategyType.Refresh()
+		ignoreErrors.SetChecked(spec.IgnoreErrors)
+		ignoreUnreachable.SetChecked(spec.IgnoreUnreachable)
+		omitEmptyRows.SetChecked(spec.OmitEmptyRows)
+		omitEmptyColumns.SetChecked(spec.OmitEmptyColumns)
+		anyErrorsFatal.SetChecked(spec.AnyErrorsFatal)
+	}
 
 	// Add items to view
 	view.AddItem(outputType.TextView, 1, 0, false)
@@ -147,12 +261,18 @@ func CreateSpecView() *TSpec {
 	return spec
 }
 
-// AddCheckbox adds a checkbox to the spec view
-func (spec *TSpec) AddCheckbox(title string, checked *bool) *tview.Checkbox {
+// AddCheckbox adds a checkbox for checked to the spec view, which sets changed
+// when the user changes it [changed is optional]
+func (spec *TSpec) AddCheckbox(title string, checked *bool, changed *bool) *tview.Checkbox {
 	onFocus := func() {}
 	onBlur := func() {}
+	onChange := func() {
+		if changed != nil && !spec.refreshing {
+			*changed = true
+		}
+	}
 
-	checkbox := components.Checkbox(title, checked, onFocus, onBlur)
+	checkbox := components.Checkbox(title, checked, onFocus, onBlur, onChange)
 	spec.items = append(spec.items, checkbox.Box)
 	return checkbox
 }

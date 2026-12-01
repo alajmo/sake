@@ -16,11 +16,21 @@ import (
 )
 
 const runnerTestConfig = `
+# Without auth, sake reads the user's ~/.ssh/id_rsa
 servers:
   local:
     host: localhost
     local: true
-    # Without auth, sake loads ~/.ssh/id_rsa, which can ask for a passphrase
+    password: unused
+
+  quiet:
+    host: quiet
+    local: true
+    password: unused
+
+  loud:
+    host: loud
+    local: true
     password: unused
 
 themes:
@@ -49,6 +59,23 @@ tasks:
   broken-theme:
     theme: broken
     cmd: echo hello
+
+  table-spec:
+    spec:
+      output: table
+    cmd: echo hello
+
+  fatal:
+    tasks:
+      - cmd: if [ "$S_NAME" = quiet ]; then exit 1; fi
+      - cmd: echo "second on $S_NAME"
+
+  sparse:
+    tasks:
+      - name: out
+        cmd: if [ "$S_NAME" = loud ]; then echo "out on $S_NAME"; fi
+      - name: silent
+        cmd: "true"
 `
 
 // readRunnerTestConfig sets runnerTestConfig as the TUI's config, without the
@@ -82,33 +109,40 @@ func readRunnerTestConfig(t *testing.T) dao.Config {
 	return config
 }
 
-// runInTestView runs the task name with the TUI's default options in an output
-// view, and returns the text the view shows
-func runInTestView(t *testing.T, config dao.Config, name string, output string) string {
+// runInTestView runs the task name on the servers (by default local) with the
+// options of spec in an output view, and returns the text the view shows
+func runInTestView(t *testing.T, config dao.Config, name string, spec views.TSpec, serverNames ...string) string {
 	task, err := config.GetTask(name)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	spec := views.TSpec{
-		Output:            output,
-		Strategy:          dao.DEFAULT_SPEC.Strategy,
-		IgnoreErrors:      dao.DEFAULT_SPEC.IgnoreErrors,
-		IgnoreUnreachable: dao.DEFAULT_SPEC.IgnoreUnreachable,
-		OmitEmptyRows:     dao.DEFAULT_SPEC.OmitEmptyRows,
-		OmitEmptyColumns:  dao.DEFAULT_SPEC.OmitEmptyColumns,
-		AnyErrorsFatal:    dao.DEFAULT_SPEC.AnyErrorsFatal,
+	if len(serverNames) == 0 {
+		serverNames = []string{"local"}
+	}
+	var servers []dao.Server
+	for _, serverName := range serverNames {
+		server, err := config.GetServer(serverName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		servers = append(servers, *server)
 	}
 
 	view := tview.NewTextView().SetDynamicColors(true)
-	runInView(task, config.Servers, misc.NewThreadSafeWriter(view), spec)
+	runInView(task, servers, misc.NewThreadSafeWriter(view), spec)
 	return view.GetText(true)
+}
+
+// withOutput returns the options with output changed in the Options view
+func withOutput(output string) views.TSpec {
+	return views.TSpec{Output: output, Changed: views.TSpecOptions{Output: true}}
 }
 
 func TestRunInViewShowsOutputAsIs(t *testing.T) {
 	config := readRunnerTestConfig(t)
 	for _, output := range []string{"text", "table"} {
-		shown := runInTestView(t, config, "brackets", output)
+		shown := runInTestView(t, config, "brackets", withOutput(output))
 		for _, line := range []string{"[ok] done", "[red]not red", `{"tags": []}`} {
 			if !strings.Contains(shown, line) {
 				t.Errorf("output %s doesn't show %q:\n%s", output, line, shown)
@@ -120,7 +154,7 @@ func TestRunInViewShowsOutputAsIs(t *testing.T) {
 func TestRunInViewShowsFailedCommandOnce(t *testing.T) {
 	config := readRunnerTestConfig(t)
 	for _, output := range []string{"text", "table"} {
-		shown := runInTestView(t, config, "fail", output)
+		shown := runInTestView(t, config, "fail", withOutput(output))
 		if !strings.Contains(shown, "before") || strings.Count(shown, "exit status 3") != 1 {
 			t.Errorf("output %s doesn't show the command's output and error once:\n%s", output, shown)
 		}
@@ -133,7 +167,7 @@ func TestRunInViewShowsFailedCommandOnce(t *testing.T) {
 func TestRunInViewShowsRunErrors(t *testing.T) {
 	config := readRunnerTestConfig(t)
 	for _, output := range []string{"text", "table"} {
-		shown := runInTestView(t, config, "broken-theme", output)
+		shown := runInTestView(t, config, "broken-theme", withOutput(output))
 		if !strings.Contains(shown, "Error: failed to parse template") {
 			t.Errorf("output %s doesn't show the run error:\n%s", output, shown)
 		}
@@ -142,8 +176,61 @@ func TestRunInViewShowsRunErrors(t *testing.T) {
 
 func TestRunInViewRefusesTTY(t *testing.T) {
 	config := readRunnerTestConfig(t)
-	shown := runInTestView(t, config, "tty", "text")
+	shown := runInTestView(t, config, "tty", withOutput("text"))
 	if !strings.Contains(shown, "Error: task tty uses tty") || strings.Contains(shown, "tty task ran") {
 		t.Errorf("doesn't refuse the tty task:\n%s", shown)
+	}
+}
+
+// A table separator, which text output doesn't have
+const tableSeparator = "-----"
+
+// A task runs with its own spec, unless an option is changed in the Options view
+func TestRunInViewUsesTaskSpec(t *testing.T) {
+	config := readRunnerTestConfig(t)
+
+	// The view shows text, but it's not changed
+	unchanged := views.TSpec{Output: "text"}
+	if shown := runInTestView(t, config, "table-spec", unchanged); !strings.Contains(shown, tableSeparator) {
+		t.Errorf("task with output table isn't shown as a table:\n%s", shown)
+	}
+	if shown := runInTestView(t, config, "table-spec", withOutput("text")); strings.Contains(shown, tableSeparator) {
+		t.Errorf("task with output changed to text is shown as a table:\n%s", shown)
+	}
+}
+
+// Any Errors Fatal, which the default spec sets, stops the other servers after
+// a command fails on one, and unchecking it lets them go on
+func TestRunInViewAnyErrorsFatal(t *testing.T) {
+	config := readRunnerTestConfig(t)
+	notFatal := views.TSpec{AnyErrorsFatal: false, Changed: views.TSpecOptions{AnyErrorsFatal: true}}
+
+	if shown := runInTestView(t, config, "fatal", views.TSpec{}, "quiet", "loud"); strings.Contains(shown, "second on loud") {
+		t.Errorf("loud runs its second command with Any Errors Fatal:\n%s", shown)
+	}
+	if shown := runInTestView(t, config, "fatal", notFatal, "quiet", "loud"); !strings.Contains(shown, "second on loud") {
+		t.Errorf("loud doesn't run its second command without Any Errors Fatal:\n%s", shown)
+	}
+}
+
+// Omit Empty Rows and Omit Empty Columns leave out the server and command
+// with no output
+func TestRunInViewOmitEmpty(t *testing.T) {
+	config := readRunnerTestConfig(t)
+	omit := views.TSpec{
+		Output:           "table",
+		OmitEmptyRows:    true,
+		OmitEmptyColumns: true,
+		Changed:          views.TSpecOptions{Output: true, OmitEmptyRows: true, OmitEmptyColumns: true},
+	}
+
+	shown := runInTestView(t, config, "sparse", withOutput("table"), "quiet", "loud")
+	if !strings.Contains(shown, "quiet") || !strings.Contains(shown, "silent") {
+		t.Errorf("table without omit options leaves out quiet or silent:\n%s", shown)
+	}
+
+	shown = runInTestView(t, config, "sparse", omit, "quiet", "loud")
+	if !strings.Contains(shown, "out on loud") || strings.Contains(shown, "quiet") || strings.Contains(shown, "silent") {
+		t.Errorf("table with omit options shows quiet or silent, or not loud's output:\n%s", shown)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -15,18 +16,14 @@ import (
 )
 
 // runInView runs task on servers, like `sake run`, and writes its output to
-// writer, the output view of the Run or Exec page. Messages are written in the
-// view's markup, command output is escaped so it's shown as is.
+// writer, the output view of the Run or Exec page. The options changed in the
+// Options view override the task's spec, as flags do. Messages are written in
+// the view's markup, command output is escaped so it's shown as is.
 func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec views.TSpec) {
 	config := misc.Config
 	output := misc.NewEscapeWriter(writer)
 
-	// Create run flags with spec options
-	runFlags := &core.RunFlags{
-		Output:   spec.Output,
-		Strategy: spec.Strategy,
-	}
-	setRunFlags := &core.SetRunFlags{}
+	runFlags, setRunFlags := spec.Flags()
 
 	// Create Run struct. The TUI owns the terminal, so a host that needs an
 	// answer (an unknown host key, or a passphrase) fails instead of asking.
@@ -59,9 +56,10 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 	}
 
 	// The output view isn't a terminal: don't ask before each command (step),
-	// and don't pad headers to the terminal's width
+	// and don't pad headers to the terminal's width. It shows text or a table.
 	task.Spec.Step = false
 	task.Theme.Text.HeaderFiller = ""
+	task.Spec.Output = views.ViewOutput(task.Spec.Output)
 
 	// A tty command replaces the sake process, which would end the TUI
 	for _, cmd := range task.Tasks {
@@ -71,15 +69,6 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 			return
 		}
 	}
-
-	// Apply spec options to task
-	task.Spec.Strategy = spec.Strategy
-	task.Spec.Output = spec.Output
-	task.Spec.IgnoreErrors = spec.IgnoreErrors
-	task.Spec.IgnoreUnreachable = spec.IgnoreUnreachable
-	task.Spec.OmitEmptyRows = spec.OmitEmptyRows
-	task.Spec.OmitEmptyColumns = spec.OmitEmptyColumns
-	task.Spec.AnyErrorsFatal = spec.AnyErrorsFatal
 
 	// Parse servers
 	errConnects, err := run.ParseServers(config.SSHConfigFile, &runner.Servers, runFlags, task.Spec.Order)
@@ -111,7 +100,7 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 		for _, e := range errConnect {
 			_, _ = fmt.Fprintf(writer, "%s\n", misc.Escape(fmt.Sprintf("  - %s (%s): %s", e.Name, e.Host, e.Reason)))
 		}
-		if !spec.IgnoreUnreachable {
+		if !task.Spec.IgnoreUnreachable {
 			return
 		}
 	}
@@ -139,10 +128,11 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 
 	// Execute task based on output type
 	var runErr error
-	if spec.Output == "table" {
+	if task.Spec.Output == "table" {
 		// Table output
 		var data dao.TableOutput
 		data, _, runErr = runner.Table(false, output)
+		data = omitEmpty(data, task.Spec.OmitEmptyRows, task.Spec.OmitEmptyColumns)
 
 		// Format table output for TUI
 		if len(data.Headers) > 0 && len(data.Rows) > 0 {
@@ -166,6 +156,53 @@ func writeRunError(writer io.Writer, err error) {
 		return
 	}
 	_, _ = fmt.Fprintf(writer, "[red]Error: %s[-]\n", misc.Escape(err.Error()))
+}
+
+// omitEmpty leaves out the rows with no output, and the columns that are
+// empty in every row, as `sake run` does with omit_empty_rows and
+// omit_empty_columns. The first column, the server, doesn't count as output.
+func omitEmpty(data dao.TableOutput, rows bool, columns bool) dao.TableOutput {
+	notEmpty := func(c string) bool { return c != "" }
+
+	if rows {
+		var kept []dao.Row
+		for _, row := range data.Rows {
+			if len(row.Columns) > 1 && slices.ContainsFunc(row.Columns[1:], notEmpty) {
+				kept = append(kept, row)
+			}
+		}
+		data.Rows = kept
+	}
+
+	if columns {
+		var keep []int
+		for i := range data.Headers {
+			for _, row := range data.Rows {
+				if i < len(row.Columns) && row.Columns[i] != "" {
+					keep = append(keep, i)
+					break
+				}
+			}
+		}
+
+		headers := make([]string, len(keep))
+		for j, i := range keep {
+			headers[j] = data.Headers[i]
+		}
+		kept := make([]dao.Row, len(data.Rows))
+		for r, row := range data.Rows {
+			kept[r].Columns = make([]string, len(keep))
+			for j, i := range keep {
+				if i < len(row.Columns) {
+					kept[r].Columns[j] = row.Columns[i]
+				}
+			}
+		}
+		data.Headers = headers
+		data.Rows = kept
+	}
+
+	return data
 }
 
 // writeTableOutput formats table data for TUI display
