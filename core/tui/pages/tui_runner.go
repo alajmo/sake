@@ -28,13 +28,15 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 	}
 	setRunFlags := &core.SetRunFlags{}
 
-	// Create Run struct
+	// Create Run struct. The TUI owns the terminal, so a host that needs an
+	// answer (an unknown host key, or a passphrase) fails instead of asking.
 	runner := &run.Run{
 		LocalClients:  make(map[string]run.Client),
 		RemoteClients: make(map[string]run.Client),
 		Servers:       servers,
 		Task:          task,
 		Config:        *config,
+		NoPrompt:      true,
 	}
 
 	// Evaluate config env

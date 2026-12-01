@@ -37,6 +37,11 @@ type Run struct {
 	// Guards the register maps, as commands on the same server can run at the
 	// same time (strategy free)
 	registerMu sync.Mutex
+
+	// NoPrompt never asks on the terminal, for the TUI, which owns it. A server
+	// with an unknown host key, or an identity file that needs a passphrase,
+	// is unreachable instead.
+	NoPrompt bool
 }
 
 type startError struct {
@@ -342,6 +347,7 @@ func (run *Run) SetClients(
 			Host:       server.Host,
 			Port:       server.Port,
 			AuthMethod: authMethod,
+			NoPrompt:   run.NoPrompt,
 		}
 		switch strategy {
 		case "free":
@@ -362,6 +368,7 @@ func (run *Run) SetClients(
 						User:       bastionServer.User,
 						Port:       bastionServer.Port,
 						AuthMethod: authMethod,
+						NoPrompt:   run.NoPrompt,
 					}
 					if err := bastion.Connect(ssh.Dial, run.Config.DisableVerifyHost, run.Config.KnownHostsFile, run.Config.DefaultTimeout, mu); err != nil {
 						errCh <- *err
@@ -374,6 +381,7 @@ func (run *Run) SetClients(
 						User:       bastionServer.User,
 						Port:       bastionServer.Port,
 						AuthMethod: authMethod,
+						NoPrompt:   run.NoPrompt,
 					}
 
 					if err := bastt.Connect(bastion.DialThrough, run.Config.DisableVerifyHost, run.Config.KnownHostsFile, run.Config.DefaultTimeout, mu); err != nil {
@@ -418,8 +426,27 @@ func (run *Run) SetClients(
 		signers.fingerprints[fp] = s
 	}
 
+	// With NoPrompt, a server whose identity file needs a passphrase is
+	// unreachable, and the others still run
+	var noSigner []ErrConnect
+	skipRemote := make(map[string]bool)
 	for _, server := range run.Servers {
-		err := populateSigners(server, &signers)
+		err := populateSigners(server, &signers, run.NoPrompt)
+		var passErr *PassphraseError
+		if errors.As(err, &passErr) {
+			// A local server doesn't use the key
+			if !server.Local {
+				skipRemote[server.Name] = true
+				noSigner = append(noSigner, ErrConnect{
+					Name:   server.Name,
+					User:   server.User,
+					Host:   server.Host,
+					Port:   server.Port,
+					Reason: err.Error(),
+				})
+			}
+			continue
+		}
 		if err != nil {
 			return []ErrConnect{}, err
 		}
@@ -429,7 +456,7 @@ func (run *Run) SetClients(
 	for _, server := range run.Servers {
 		wg.Add(1)
 		go createLocalClient(task.Spec.Strategy, len(task.Tasks), server, &wg)
-		if !server.Local {
+		if !server.Local && !skipRemote[server.Name] {
 			wg.Add(1)
 			authMethods := getAuthMethod(server, &signers)
 			go createRemoteClient(task.Spec.Strategy, len(task.Tasks), authMethods, server, &wg, &mu)
@@ -454,7 +481,7 @@ func (run *Run) SetClients(
 	run.LocalClients = localCLients
 	run.RemoteClients = remoteClients
 
-	var unreachable []ErrConnect
+	unreachable := noSigner
 	for err := range errCh {
 		unreachable = append(unreachable, err)
 	}
@@ -937,7 +964,7 @@ func getWorkDir(runsLocally bool, cmd dao.TaskCmd, server dao.Server) string {
 	return dao.SelectFirstNonEmpty(cmd.RemoteDir, server.RemoteDir)
 }
 
-func populateSigners(server dao.Server, signers *Signers) error {
+func populateSigners(server dao.Server, signers *Signers, noPrompt bool) error {
 	// If no identity or password provided, return
 	if server.IdentityFile == nil && server.Password == nil {
 		return nil
@@ -989,7 +1016,7 @@ func populateSigners(server dao.Server, signers *Signers) error {
 		return nil
 	} else {
 		// If identity key -> try first without passphrase, if passphrase required prompt password, return
-		signer, err := GetSigner(*server.IdentityFile)
+		signer, err := GetSigner(*server.IdentityFile, noPrompt)
 		if err != nil {
 			return err
 		}

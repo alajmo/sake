@@ -36,6 +36,10 @@ type SSHClient struct {
 	Password     string
 	AuthMethod   []ssh.AuthMethod
 
+	// NoPrompt fails the connection to a host whose key isn't in the known
+	// hosts file, instead of asking whether to trust it
+	NoPrompt bool
+
 	connString string
 	connOpened bool
 
@@ -96,7 +100,7 @@ func (c *SSHClient) ConnectWith(
 		Auth: c.AuthMethod,
 		HostKeyCallback: func(hostname string, remote net.Addr, key ssh.PublicKey) error {
 			if !disableVerifyHost {
-				return VerifyHost(knownHostsFile, mu, hostname, remote, key)
+				return VerifyHost(knownHostsFile, mu, c.NoPrompt, hostname, remote, key)
 			}
 			return nil
 		},
@@ -247,8 +251,9 @@ func (c *SSHClient) GetName() string {
 	return c.Name
 }
 
-// VerifyHost validates that the host is found in known_hosts file
-func VerifyHost(knownHostsFile string, mu *sync.Mutex, host string, remote net.Addr, key ssh.PublicKey) error {
+// VerifyHost validates that the host is found in known_hosts file. An unknown
+// host is added if the user trusts it, or fails with noPrompt.
+func VerifyHost(knownHostsFile string, mu *sync.Mutex, noPrompt bool, host string, remote net.Addr, key ssh.PublicKey) error {
 	// Return error if host not found or known host but key has changed
 	hostFound, err := CheckKnownHost(host, remote, key, knownHostsFile)
 
@@ -260,6 +265,10 @@ func VerifyHost(knownHostsFile string, mu *sync.Mutex, host string, remote net.A
 	// Host verified
 	if hostFound && err == nil {
 		return nil
+	}
+
+	if noPrompt {
+		return fmt.Errorf("unknown host, its key %s isn't in %s, run a task on it with `sake run` to trust it", ssh.FingerprintSHA256(key), knownHostsFile)
 	}
 
 	// Host not found, ask user to check if he trust the host public key
@@ -497,7 +506,19 @@ func GetFingerprintPubKey(server dao.Server) (string, error) {
 	return ssh.FingerprintSHA256(pk), nil
 }
 
-func GetSigner(identityFile string) (ssh.Signer, error) {
+// PassphraseError is returned for an identity file that needs a passphrase,
+// when sake can't ask for it
+type PassphraseError struct {
+	IdentityFile string
+}
+
+func (e *PassphraseError) Error() string {
+	return fmt.Sprintf("identity file %s needs a passphrase, add the key to ssh-agent, or run the task with `sake run`", e.IdentityFile)
+}
+
+// GetSigner reads the key in identityFile, and asks for its passphrase if it
+// needs one, or returns a PassphraseError with noPrompt
+func GetSigner(identityFile string, noPrompt bool) (ssh.Signer, error) {
 	var signer ssh.Signer
 	data, err := os.ReadFile(identityFile)
 	if err != nil {
@@ -508,6 +529,10 @@ func GetSigner(identityFile string) (ssh.Signer, error) {
 	if err != nil {
 		switch e := err.(type) {
 		case *ssh.PassphraseMissingError:
+			if noPrompt {
+				return nil, &PassphraseError{IdentityFile: identityFile}
+			}
+
 			// TODO: Let user enter password 3 times, then fail
 			fmt.Printf("Enter passphrase for %s: ", identityFile)
 			pass, err := term.ReadPassword(int(syscall.Stdin))
