@@ -155,6 +155,18 @@ func TestPagesRestoreRunning(t *testing.T) {
 	if !run.running.Load() || !exec.running.Load() {
 		t.Fatal("the run going on doesn't block the new pages")
 	}
+	for name, output := range map[string]*tview.TextView{"run": run.outputView.Output, "exec": exec.outputView.Output} {
+		if !strings.Contains(output.GetText(true), "still going on") {
+			t.Errorf("the %s page doesn't say a run is going on", name)
+		}
+	}
+
+	// Ctrl-R on the Run page shows the output, which says so
+	misc.App.SetFocus(run.taskData.TaskTableView.Table)
+	run.Root.GetInputCapture()(tcell.NewEventKey(tcell.KeyCtrlR, 0, tcell.ModNone))
+	if misc.App.GetFocus() != run.outputView.Output {
+		t.Error("Ctrl-R during a run doesn't show the output")
+	}
 
 	// The run's goroutine is done
 	oldRun.running.Store(false)

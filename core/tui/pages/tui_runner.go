@@ -15,6 +15,9 @@ import (
 	"github.com/alajmo/sake/core/tui/views"
 )
 
+// runFromBeforeReload is shown in the output after a reload during a run
+const runFromBeforeReload = "[yellow]A run from before the reload is still going on, its output isn't shown here. Ctrl-R works again when it's done.[-]\n"
+
 // runTasksInView runs tasks one after another, like `sake run`, and stops at
 // the first one that fails
 func runTasksInView(config *dao.Config, tasks []dao.Task, servers []dao.Server, writer io.Writer, spec views.TSpec) {

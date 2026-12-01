@@ -240,6 +240,9 @@ func (e *TExecPage) updateExecFocusable() []*misc.TItem {
 func (e *TExecPage) Restore(old *TExecPage) {
 	// A run that's still going on blocks Ctrl-R on this page too
 	e.running = old.running
+	if e.running.Load() {
+		e.outputView.Write(runFromBeforeReload)
+	}
 	e.commandArea.SetText(old.commandArea.GetText(), true)
 	e.serverData.Restore(old.serverData)
 	e.spec.Restore(old.spec)

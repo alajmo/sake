@@ -100,13 +100,14 @@ func CreateRunPage(
 			misc.RunLastFocus = &r.focusable[0].Primitive
 			return nil
 		case tcell.KeyCtrlR:
-			// Ignore the keypress entirely while a run is in flight.
-			if r.running.Load() {
-				return nil
-			}
 			r.focusable = r.switchBeforeRun(pages)
 			misc.App.SetFocus(r.focusable[0].Primitive)
 			misc.RunLastFocus = &r.focusable[0].Primitive
+			// While a run is going on, the output shows it, or says it's from
+			// before a reload
+			if r.running.Load() {
+				return nil
+			}
 			r.runTasks()
 			return nil
 		case tcell.KeyTab:
@@ -374,6 +375,9 @@ func (r *TRunPage) runTasks() {
 func (r *TRunPage) Restore(old *TRunPage) {
 	// A run that's still going on blocks Ctrl-R on this page too
 	r.running = old.running
+	if r.running.Load() {
+		r.outputView.Write(runFromBeforeReload)
+	}
 	r.taskData.Restore(old.taskData)
 	r.serverData.Restore(old.serverData)
 	r.spec.Restore(old.spec)
