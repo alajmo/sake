@@ -76,6 +76,11 @@ tasks:
         cmd: if [ "$S_NAME" = loud ]; then echo "out on $S_NAME"; fi
       - name: silent
         cmd: "true"
+
+  env:
+    env:
+      VALUE: $(cat "$VALUE_FILE")
+    cmd: echo "value $VALUE"
 `
 
 // readRunnerTestConfig sets runnerTestConfig as the TUI's config, without the
@@ -232,5 +237,21 @@ func TestRunInViewOmitEmpty(t *testing.T) {
 	shown = runInTestView(t, config, "sparse", omit, "quiet", "loud")
 	if !strings.Contains(shown, "out on loud") || strings.Contains(shown, "quiet") || strings.Contains(shown, "silent") {
 		t.Errorf("table with omit options shows quiet or silent, or not loud's output:\n%s", shown)
+	}
+}
+
+// $(...) in env is evaluated on each run
+func TestRunInViewEvaluatesEnvEachRun(t *testing.T) {
+	config := readRunnerTestConfig(t)
+	valueFile := filepath.Join(t.TempDir(), "value")
+	t.Setenv("VALUE_FILE", valueFile)
+
+	for _, value := range []string{"one", "two"} {
+		if err := os.WriteFile(valueFile, []byte(value), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if shown := runInTestView(t, config, "env", views.TSpec{}); !strings.Contains(shown, "value "+value) {
+			t.Errorf("run doesn't show value %s:\n%s", value, shown)
+		}
 	}
 }

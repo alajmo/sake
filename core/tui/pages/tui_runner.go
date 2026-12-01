@@ -23,6 +23,13 @@ func runInView(task *dao.Task, servers []dao.Server, writer io.Writer, spec view
 	config := misc.Config
 	output := misc.NewEscapeWriter(writer)
 
+	// Run a copy of the task: ParseTask writes the evaluated env into the
+	// task's commands, which the config shares, so a later run would get the
+	// values of $(...) from this one
+	taskCopy := *task
+	taskCopy.Tasks = slices.Clone(task.Tasks)
+	task = &taskCopy
+
 	runFlags, setRunFlags := spec.Flags()
 
 	// Create Run struct. The TUI owns the terminal, so a host that needs an
