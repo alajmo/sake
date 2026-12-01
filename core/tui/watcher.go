@@ -1,20 +1,32 @@
 package tui
 
 import (
-	"log"
+	"fmt"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+
+	"github.com/alajmo/sake/core/tui/components"
 )
 
 // reloadDebounce collapses the burst of fsnotify Write events that a single
 // file save typically emits into one reload.
 const reloadDebounce = 100 * time.Millisecond
 
-func WatchFiles(app *App, paths ...string) {
+// WatchFiles reloads app when one of paths is written. It's called before the
+// TUI starts, so it returns setup errors; later errors are shown in the TUI,
+// which owns the terminal.
+func WatchFiles(app *App, paths ...string) error {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
-		log.Fatal(err)
+		return err
+	}
+
+	for _, path := range paths {
+		if err := watcher.Add(path); err != nil {
+			_ = watcher.Close()
+			return err
+		}
 	}
 
 	go func() {
@@ -39,15 +51,12 @@ func WatchFiles(app *App, paths ...string) {
 				if !ok {
 					return
 				}
-				log.Println("error:", err)
+				app.App.QueueUpdateDraw(func() {
+					components.OpenErrorModal("watch-error-modal", fmt.Errorf("watching the config for changes: %w", err), "Reload Error")
+				})
 			}
 		}
 	}()
 
-	for _, path := range paths {
-		err = watcher.Add(path)
-		if err != nil {
-			log.Fatal(err)
-		}
-	}
+	return nil
 }

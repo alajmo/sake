@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/rivo/tview"
+
 	"github.com/alajmo/sake/core/tui/misc"
 )
 
@@ -82,5 +84,14 @@ func TestRebuildKeepsPage(t *testing.T) {
 	}
 	if misc.App.GetFocus() != *misc.ServersLastFocus {
 		t.Error("the servers page doesn't have the focus after a reload")
+	}
+}
+
+// A file that can't be watched is an error for sake tui --reload to show,
+// before the TUI starts
+func TestWatchFilesError(t *testing.T) {
+	app := &App{App: tview.NewApplication()}
+	if err := WatchFiles(app, filepath.Join(t.TempDir(), "missing.yaml")); err == nil {
+		t.Error("watching a missing file gives no error")
 	}
 }

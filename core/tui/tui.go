@@ -24,7 +24,8 @@ func RunTui(config *dao.Config, options ConfigOptions, reload bool) {
 	app := NewApp(config, options)
 
 	if reload {
-		WatchFiles(app, config.Path)
+		err := WatchFiles(app, config.Path)
+		core.CheckIfError(err)
 	}
 
 	// Such as a terminal that can't be used
