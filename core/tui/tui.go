@@ -35,7 +35,8 @@ func RunTui(config *dao.Config, options ConfigOptions, reload bool) {
 
 	// Closing the terminal (SIGHUP), or a kill, quits like q does, so a run's
 	// local commands are stopped too
-	stopOnSignals(app)
+	stopSignals := stopOnSignals(app)
+	defer stopSignals()
 
 	// Such as a terminal that can't be used
 	err = app.Run()
@@ -46,14 +47,35 @@ func RunTui(config *dao.Config, options ConfigOptions, reload bool) {
 	core.CheckIfError(err)
 }
 
-// stopOnSignals stops app on a hangup, termination or interrupt signal
-func stopOnSignals(app *App) {
-	signals := make(chan os.Signal, 1)
+// stopOnSignals stops app on a hangup, termination or interrupt signal, also
+// one that comes while it starts. A second signal stops the local commands
+// and exits at once. It returns a function that stops handling the signals.
+func stopOnSignals(app *App) (stop func()) {
+	signals := make(chan os.Signal, 2)
 	signal.Notify(signals, syscall.SIGHUP, syscall.SIGTERM, os.Interrupt)
+	done := make(chan struct{})
+
 	go func() {
-		<-signals
-		app.App.Stop()
+		select {
+		case <-signals:
+		case <-done:
+			return
+		}
+		// Queued, so that it stops the app once it runs, if it doesn't yet
+		go app.App.QueueUpdate(app.App.Stop)
+
+		select {
+		case <-signals:
+			run.StopLocalCommands()
+			os.Exit(1)
+		case <-done:
+		}
 	}()
+
+	return func() {
+		signal.Stop(signals)
+		close(done)
+	}
 }
 
 type App struct {
