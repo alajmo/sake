@@ -710,17 +710,6 @@ func (s *TServer) sshServer(serverName string) {
 	}
 }
 
-// GetSelectedServers returns names of selected servers
-func (s *TServer) GetSelectedServers() []string {
-	var selected []string
-	for name, isSelected := range s.ServersSelected {
-		if isSelected {
-			selected = append(selected, name)
-		}
-	}
-	return selected
-}
-
 // GetSelectedServerObjects returns the selected server objects
 func (s *TServer) GetSelectedServerObjects() []dao.Server {
 	var selected []dao.Server

@@ -159,10 +159,6 @@ func CreateExecPage(
 			components.OpenModal("spec-modal", "Options", e.spec.View, 35, 14)
 			return nil
 		case tcell.KeyTab:
-			// Don't switch focus if in command area and not at end
-			if misc.App.GetFocus() == e.commandArea {
-				// Allow Tab to cycle focus
-			}
 			nextPrimitive := misc.FocusNext(e.focusable)
 			misc.ExecLastFocus = nextPrimitive
 			return nil
@@ -392,27 +388,27 @@ func (e *TExecPage) runCommand(command string, servers []dao.Server, writer io.W
 	// Evaluate config env
 	configEnv, err := dao.EvaluateEnv(config.Envs)
 	if err != nil {
-		fmt.Fprintf(writer, "[red]Error evaluating config env: %s[-]\n", err.Error())
+		_, _ = fmt.Fprintf(writer, "[red]Error evaluating config env: %s[-]\n", err.Error())
 		return
 	}
 
 	// Parse task
 	err = runner.ParseTask(configEnv, []string{}, runFlags, setRunFlags)
 	if err != nil {
-		fmt.Fprintf(writer, "[red]Error parsing task: %s[-]\n", err.Error())
+		_, _ = fmt.Fprintf(writer, "[red]Error parsing task: %s[-]\n", err.Error())
 		return
 	}
 
 	// Parse servers
 	errConnects, err := run.ParseServers(config.SSHConfigFile, &runner.Servers, runFlags, task.Spec.Order)
 	if err != nil {
-		fmt.Fprintf(writer, "[red]Error parsing servers: %s[-]\n", err.Error())
+		_, _ = fmt.Fprintf(writer, "[red]Error parsing servers: %s[-]\n", err.Error())
 		return
 	}
 
 	if len(errConnects) > 0 {
 		for _, e := range errConnects {
-			fmt.Fprintf(writer, "[red]Parse error for %s: %s[-]\n", e.Name, e.Reason)
+			_, _ = fmt.Fprintf(writer, "[red]Parse error for %s: %s[-]\n", e.Name, e.Reason)
 		}
 		return
 	}
@@ -424,14 +420,14 @@ func (e *TExecPage) runCommand(command string, servers []dao.Server, writer io.W
 
 	errConnect, err := runner.SetClients(task, runFlags, numClients, clientCh, errCh)
 	if err != nil {
-		fmt.Fprintf(writer, "[red]Error setting up clients: %s[-]\n", err.Error())
+		_, _ = fmt.Fprintf(writer, "[red]Error setting up clients: %s[-]\n", err.Error())
 		return
 	}
 
 	if len(errConnect) > 0 {
-		fmt.Fprintf(writer, "[yellow]Unreachable hosts:[-]\n")
+		_, _ = fmt.Fprintf(writer, "[yellow]Unreachable hosts:[-]\n")
 		for _, ec := range errConnect {
-			fmt.Fprintf(writer, "  - %s (%s): %s\n", ec.Name, ec.Host, ec.Reason)
+			_, _ = fmt.Fprintf(writer, "  - %s (%s): %s\n", ec.Name, ec.Host, ec.Reason)
 		}
 		if !spec.IgnoreUnreachable {
 			return
@@ -454,15 +450,17 @@ func (e *TExecPage) runCommand(command string, servers []dao.Server, writer io.W
 	runner.Servers = reachableServers
 
 	if len(runner.Servers) == 0 {
-		fmt.Fprintf(writer, "[yellow]No reachable servers[-]\n")
+		_, _ = fmt.Fprintf(writer, "[yellow]No reachable servers[-]\n")
 		runner.CleanupClients()
 		return
 	}
 
 	// Execute command based on output type
+	var runErr error
 	if spec.Output == "table" {
 		// Table output
-		data, _, _ := runner.Table(false)
+		var data dao.TableOutput
+		data, _, runErr = runner.Table(false)
 
 		// Format table output for TUI
 		if len(data.Headers) > 0 && len(data.Rows) > 0 {
@@ -470,8 +468,9 @@ func (e *TExecPage) runCommand(command string, servers []dao.Server, writer io.W
 		}
 	} else {
 		// Text output (default)
-		runner.TextTUI(false, writer, writer)
+		_, runErr = runner.TextTUI(false, writer, writer)
 	}
+	writeRunError(writer, runErr)
 
 	// Cleanup
 	runner.CleanupClients()
@@ -509,17 +508,17 @@ func (e *TExecPage) writeTableOutput(writer io.Writer, data dao.TableOutput) {
 	}
 
 	// Print header
-	fmt.Fprintf(writer, "[#d787ff::b]")
+	_, _ = fmt.Fprintf(writer, "[#d787ff::b]")
 	for i, header := range data.Headers {
-		fmt.Fprintf(writer, "%-*s  ", colWidths[i], header)
+		_, _ = fmt.Fprintf(writer, "%-*s  ", colWidths[i], header)
 	}
-	fmt.Fprintf(writer, "[-:-:-]\n")
+	_, _ = fmt.Fprintf(writer, "[-:-:-]\n")
 
 	// Print separator
 	for i := range data.Headers {
-		fmt.Fprintf(writer, "%s  ", repeatCharExec('-', colWidths[i]))
+		_, _ = fmt.Fprintf(writer, "%s  ", repeatCharExec('-', colWidths[i]))
 	}
-	fmt.Fprintf(writer, "\n")
+	_, _ = fmt.Fprintf(writer, "\n")
 
 	// Print rows
 	for _, row := range data.Rows {
@@ -549,9 +548,9 @@ func (e *TExecPage) writeTableOutput(writer io.Writer, data dao.TableOutput) {
 						cellContent = string(r[:colWidths[i]])
 					}
 				}
-				fmt.Fprintf(writer, "%-*s  ", colWidths[i], cellContent)
+				_, _ = fmt.Fprintf(writer, "%-*s  ", colWidths[i], cellContent)
 			}
-			fmt.Fprintf(writer, "\n")
+			_, _ = fmt.Fprintf(writer, "\n")
 		}
 	}
 }

@@ -77,12 +77,6 @@ func IsModalOpen() bool {
 	return strings.Contains(frontPageName, "-modal")
 }
 
-// IsDescribeModalOpen checks if the describe modal is open
-func IsDescribeModalOpen() bool {
-	frontPageName, _ := misc.Pages.GetFrontPage()
-	return strings.Contains(frontPageName, "describe") || strings.Contains(frontPageName, "description")
-}
-
 // CloseDescribeModal closes the describe modal if open
 func CloseDescribeModal() bool {
 	frontPageName, _ := misc.Pages.GetFrontPage()

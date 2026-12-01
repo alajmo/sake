@@ -512,24 +512,6 @@ func (t *TTree) FocusFirst() {
 	}
 }
 
-func (t *TTree) FocusLast() {
-	children := t.RootNode.GetChildren()
-	if len(children) == 0 {
-		return
-	}
-	last := children[len(children)-1]
-	ref := last.GetReference()
-
-	if ref == nil || ref.(string) == "" {
-		children = last.GetChildren()
-		if len(children) > 0 {
-			last = children[len(children)-1]
-		}
-	}
-
-	t.Tree.SetCurrentNode(last)
-}
-
 func (t *TTree) ClearFilter() {
 	CloseFilter(t.Filter)
 	*t.FilterValue = ""

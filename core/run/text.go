@@ -1055,13 +1055,13 @@ func (run *Run) linearTextTUI(
 
 		if run.Task.Theme.Text.Header != "" {
 			if t > 0 {
-				fmt.Fprintln(stdout)
+				_, _ = fmt.Fprintln(stdout)
 			}
 			err := printTaskHeaderTUI(t, taskLen, run.Task.Tasks[t].Name, run.Task.Tasks[t].Desc, run.Task.Theme.Text, stdout)
 			if err != nil {
 				return err
 			}
-			fmt.Fprintln(stdout)
+			_, _ = fmt.Fprintln(stdout)
 		}
 
 		for k := 0; k < quotient; k++ {
@@ -1284,9 +1284,9 @@ func (run *Run) hostPinnedTextTUI(
 
 					if run.Task.Theme.Text.Header != "" && batch == 1 {
 						mu.Lock()
-						fmt.Fprintln(stdout)
+						_, _ = fmt.Fprintln(stdout)
 						err := printTaskHeaderTUI(i, taskLen, j.Cmd.Name, j.Cmd.Desc, run.Task.Theme.Text, stdout)
-						fmt.Fprintln(stdout)
+						_, _ = fmt.Fprintln(stdout)
 						mu.Unlock()
 						if err != nil {
 							<-waitChan
@@ -1448,9 +1448,9 @@ func runTextCmdTUI(
 		var startErr *StartError
 		if t.print != "stdout" || errors.As(err, &startErr) {
 			if prefix != "" {
-				fmt.Fprintf(stdout, "%s%s\n", prefix, err.Error())
+				_, _ = fmt.Fprintf(stdout, "%s%s\n", prefix, err.Error())
 			} else {
-				fmt.Fprintf(stdout, "%s\n", err.Error())
+				_, _ = fmt.Fprintf(stdout, "%s\n", err.Error())
 			}
 		}
 	}
@@ -1502,7 +1502,7 @@ func runTextCmdTUI(
 		}
 
 		if err != nil && err != io.EOF {
-			fmt.Fprintf(stderr, "%v", err)
+			_, _ = fmt.Fprintf(stderr, "%v", err)
 		}
 	}(t.client)
 
@@ -1537,7 +1537,7 @@ func runTextCmdTUI(
 		}
 
 		if err != nil && err != io.EOF {
-			fmt.Fprintf(stderr, "%v", err)
+			_, _ = fmt.Fprintf(stderr, "%v", err)
 		}
 	}(t.client)
 
@@ -1563,7 +1563,7 @@ func printTaskHeaderTUI(i int, numTasks int, name string, desc string, ts dao.Te
 		return err
 	}
 
-	fmt.Fprintln(w, header)
+	_, _ = fmt.Fprintln(w, header)
 
 	return nil
 }
@@ -1571,6 +1571,6 @@ func printTaskHeaderTUI(i int, numTasks int, name string, desc string, ts dao.Te
 func printCmdTUI(prefix string, cmd string, w io.Writer) {
 	scanner := bufio.NewScanner(strings.NewReader(cmd))
 	for scanner.Scan() {
-		fmt.Fprintf(w, "%s%s\n", prefix, scanner.Text())
+		_, _ = fmt.Fprintf(w, "%s%s\n", prefix, scanner.Text())
 	}
 }

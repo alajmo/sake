@@ -18,7 +18,7 @@ func WatchFiles(app *App, paths ...string) {
 	}
 
 	go func() {
-		defer watcher.Close()
+		defer func() { _ = watcher.Close() }()
 		var debounce *time.Timer
 		for {
 			select {

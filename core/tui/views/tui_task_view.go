@@ -370,22 +370,12 @@ func (t *TTask) editTask(taskName string) {
 	}
 }
 
-// GetSelectedTasks returns IDs of selected tasks
-func (t *TTask) GetSelectedTasks() []string {
-	var selected []string
-	for id, isSelected := range t.TasksSelected {
-		if isSelected {
-			selected = append(selected, id)
-		}
-	}
-	return selected
-}
-
-// GetSelectedTaskObjects returns the selected task objects
+// GetFilteredTasks returns the tasks shown after filtering
 func (t *TTask) GetFilteredTasks() []dao.Task {
 	return t.TasksFiltered
 }
 
+// GetSelectedTaskObjects returns the selected task objects
 func (t *TTask) GetSelectedTaskObjects() []dao.Task {
 	var selected []dao.Task
 	for _, task := range t.Tasks {

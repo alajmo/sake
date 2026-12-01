@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"sync/atomic"
@@ -391,14 +392,14 @@ func (r *TRunPage) runSingleTask(task *dao.Task, servers []dao.Server, writer io
 	// Evaluate config env
 	configEnv, err := dao.EvaluateEnv(config.Envs)
 	if err != nil {
-		fmt.Fprintf(writer, "[red]Error evaluating config env: %s[-]\n", err.Error())
+		_, _ = fmt.Fprintf(writer, "[red]Error evaluating config env: %s[-]\n", err.Error())
 		return
 	}
 
 	// Parse task
 	err = runner.ParseTask(configEnv, []string{}, runFlags, setRunFlags)
 	if err != nil {
-		fmt.Fprintf(writer, "[red]Error parsing task: %s[-]\n", err.Error())
+		_, _ = fmt.Fprintf(writer, "[red]Error parsing task: %s[-]\n", err.Error())
 		return
 	}
 
@@ -414,13 +415,13 @@ func (r *TRunPage) runSingleTask(task *dao.Task, servers []dao.Server, writer io
 	// Parse servers
 	errConnects, err := run.ParseServers(config.SSHConfigFile, &runner.Servers, runFlags, task.Spec.Order)
 	if err != nil {
-		fmt.Fprintf(writer, "[red]Error parsing servers: %s[-]\n", err.Error())
+		_, _ = fmt.Fprintf(writer, "[red]Error parsing servers: %s[-]\n", err.Error())
 		return
 	}
 
 	if len(errConnects) > 0 {
 		for _, e := range errConnects {
-			fmt.Fprintf(writer, "[red]Parse error for %s: %s[-]\n", e.Name, e.Reason)
+			_, _ = fmt.Fprintf(writer, "[red]Parse error for %s: %s[-]\n", e.Name, e.Reason)
 		}
 		return
 	}
@@ -432,14 +433,14 @@ func (r *TRunPage) runSingleTask(task *dao.Task, servers []dao.Server, writer io
 
 	errConnect, err := runner.SetClients(task, runFlags, numClients, clientCh, errCh)
 	if err != nil {
-		fmt.Fprintf(writer, "[red]Error setting up clients: %s[-]\n", err.Error())
+		_, _ = fmt.Fprintf(writer, "[red]Error setting up clients: %s[-]\n", err.Error())
 		return
 	}
 
 	if len(errConnect) > 0 {
-		fmt.Fprintf(writer, "[yellow]Unreachable hosts:[-]\n")
+		_, _ = fmt.Fprintf(writer, "[yellow]Unreachable hosts:[-]\n")
 		for _, e := range errConnect {
-			fmt.Fprintf(writer, "  - %s (%s): %s\n", e.Name, e.Host, e.Reason)
+			_, _ = fmt.Fprintf(writer, "  - %s (%s): %s\n", e.Name, e.Host, e.Reason)
 		}
 		if !spec.IgnoreUnreachable {
 			return
@@ -462,15 +463,17 @@ func (r *TRunPage) runSingleTask(task *dao.Task, servers []dao.Server, writer io
 	runner.Servers = reachableServers
 
 	if len(runner.Servers) == 0 {
-		fmt.Fprintf(writer, "[yellow]No reachable servers[-]\n")
+		_, _ = fmt.Fprintf(writer, "[yellow]No reachable servers[-]\n")
 		runner.CleanupClients()
 		return
 	}
 
 	// Execute task based on output type
+	var runErr error
 	if spec.Output == "table" {
 		// Table output
-		data, _, _ := runner.Table(false)
+		var data dao.TableOutput
+		data, _, runErr = runner.Table(false)
 
 		// Format table output for TUI
 		if len(data.Headers) > 0 && len(data.Rows) > 0 {
@@ -478,11 +481,22 @@ func (r *TRunPage) runSingleTask(task *dao.Task, servers []dao.Server, writer io
 		}
 	} else {
 		// Text output (default)
-		runner.TextTUI(false, writer, writer)
+		_, runErr = runner.TextTUI(false, writer, writer)
 	}
+	writeRunError(writer, runErr)
 
 	// Cleanup
 	runner.CleanupClients()
+}
+
+// writeRunError shows why a run stopped, as the CLI does on exit. An ExecError
+// is a failed command, which the output already shows, so it's skipped.
+func writeRunError(writer io.Writer, err error) {
+	var execErr *core.ExecError
+	if err == nil || errors.As(err, &execErr) {
+		return
+	}
+	_, _ = fmt.Fprintf(writer, "[red]Error: %s[-]\n", tview.Escape(err.Error()))
 }
 
 // writeTableOutput formats table data for TUI display
@@ -517,17 +531,17 @@ func (r *TRunPage) writeTableOutput(writer io.Writer, data dao.TableOutput) {
 	}
 
 	// Print header
-	fmt.Fprintf(writer, "[#d787ff::b]")
+	_, _ = fmt.Fprintf(writer, "[#d787ff::b]")
 	for i, header := range data.Headers {
-		fmt.Fprintf(writer, "%-*s  ", colWidths[i], header)
+		_, _ = fmt.Fprintf(writer, "%-*s  ", colWidths[i], header)
 	}
-	fmt.Fprintf(writer, "[-:-:-]\n")
+	_, _ = fmt.Fprintf(writer, "[-:-:-]\n")
 
 	// Print separator
 	for i := range data.Headers {
-		fmt.Fprintf(writer, "%s  ", repeatChar('-', colWidths[i]))
+		_, _ = fmt.Fprintf(writer, "%s  ", repeatChar('-', colWidths[i]))
 	}
-	fmt.Fprintf(writer, "\n")
+	_, _ = fmt.Fprintf(writer, "\n")
 
 	// Print rows
 	for _, row := range data.Rows {
@@ -557,9 +571,9 @@ func (r *TRunPage) writeTableOutput(writer io.Writer, data dao.TableOutput) {
 						cellContent = string(r[:colWidths[i]])
 					}
 				}
-				fmt.Fprintf(writer, "%-*s  ", colWidths[i], cellContent)
+				_, _ = fmt.Fprintf(writer, "%-*s  ", colWidths[i], cellContent)
 			}
-			fmt.Fprintf(writer, "\n")
+			_, _ = fmt.Fprintf(writer, "\n")
 		}
 	}
 }
