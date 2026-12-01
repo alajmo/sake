@@ -97,16 +97,23 @@ func runInView(config *dao.Config, task *dao.Task, servers []dao.Server, writer 
 		return err
 	}
 
-	// The output view isn't a terminal: don't ask before each command (step),
-	// and don't pad headers to the terminal's width. It shows text or a table.
-	task.Spec.Step = false
+	// The output view isn't a terminal: don't pad headers to the terminal's
+	// width. It shows text or a table.
 	task.Theme.Text.HeaderFiller = ""
 	task.Spec.Output = views.ViewOutput(task.Spec.Output)
+
+	name := dao.SelectFirstNonEmpty(task.ID, task.Name)
+
+	// A task that asks before running (or before each command) can't ask in
+	// the TUI, and shouldn't run without asking
+	if task.Spec.Confirm || task.Spec.Step {
+		_, _ = fmt.Fprintf(writer, "[red]Error: task %s asks before running (confirm or step), which the TUI can't do, run it with `sake run` instead[-]\n", misc.Escape(name))
+		return fmt.Errorf("task %s asks before running", name)
+	}
 
 	// A tty command replaces the sake process, which would end the TUI
 	for _, cmd := range task.Tasks {
 		if cmd.TTY {
-			name := dao.SelectFirstNonEmpty(task.ID, task.Name)
 			_, _ = fmt.Fprintf(writer, "[red]Error: task %s uses tty, which can't run in the TUI, run it with `sake run` instead[-]\n", misc.Escape(name))
 			return fmt.Errorf("task %s uses tty", name)
 		}

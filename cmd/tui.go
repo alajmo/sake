@@ -25,7 +25,8 @@ and stops at the first task that fails, as ` + "`sake run`" + ` does.
 
 Runs don't ask questions: a server with an unknown host key, or an identity
 file that needs a passphrase, is unreachable. Add the key to ssh-agent, or run
-a task on the server with ` + "`sake run`" + ` first.`,
+a task on the server with ` + "`sake run`" + ` first. Tasks that use tty, or ask
+before running (step, confirm), can't run in the TUI.`,
 		Example: `  # Open TUI
   sake tui
 

@@ -56,6 +56,17 @@ tasks:
   fail:
     cmd: echo before; exit 3
 
+  stepped:
+    spec:
+      step: true
+    # Fails the test run if it runs
+    cmd: echo 'stepped task ran'; exit 1
+
+  confirmed:
+    spec:
+      confirm: true
+    cmd: echo 'confirmed task ran'; exit 1
+
   tty:
     tty: true
     # Fails the test run if it replaces the test process
@@ -404,6 +415,18 @@ func TestWriteTableOutputWidths(t *testing.T) {
 	for i, value := range []string{"x", "y"} {
 		if got := column(lines[2+i], value); got != want {
 			t.Errorf("columns don't line up, %s is at column %d, want %d:\n%s", value, got, want, strings.Join(lines, "\n"))
+		}
+	}
+}
+
+// A task that asks before running (confirm) or before each command (step)
+// is refused, as the TUI can't ask
+func TestRunInViewRefusesAsking(t *testing.T) {
+	config := readRunnerTestConfig(t)
+	for _, name := range []string{"stepped", "confirmed"} {
+		shown := runInTestView(t, config, name, withOutput("text"))
+		if !strings.Contains(shown, "Error: task "+name+" asks before running") || strings.Contains(shown, "task ran") {
+			t.Errorf("doesn't refuse task %s:\n%s", name, shown)
 		}
 	}
 }
