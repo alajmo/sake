@@ -367,8 +367,8 @@ func commandTask(command string) *dao.Task {
 				Cmd:  command,
 			},
 		},
-		// The spec `sake exec` uses
+		// The spec and theme `sake exec` uses
 		Spec:  views.DefaultSpec(),
-		Theme: dao.DEFAULT_THEME,
+		Theme: views.DefaultTheme(),
 	}
 }

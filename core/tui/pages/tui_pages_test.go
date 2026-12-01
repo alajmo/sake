@@ -162,3 +162,20 @@ func TestPagesRestoreRunning(t *testing.T) {
 		t.Error("the new pages stay blocked after the run is done")
 	}
 }
+
+// The Exec page runs a command with the config's default spec and theme, as
+// `sake exec` does
+func TestCommandTaskUsesDefaults(t *testing.T) {
+	previous := misc.Config
+	t.Cleanup(func() { misc.Config = previous })
+
+	spec, theme := dao.DEFAULT_SPEC, dao.DEFAULT_THEME
+	spec.Output = "table"
+	theme.Text.Prefix = "custom"
+	misc.Config = &dao.Config{Specs: []dao.Spec{spec}, Themes: []dao.Theme{theme}}
+
+	task := commandTask("uptime")
+	if task.Spec.Output != "table" || task.Theme.Text.Prefix != "custom" {
+		t.Errorf("command runs with output %q and prefix %q, want the config's default spec and theme", task.Spec.Output, task.Theme.Text.Prefix)
+	}
+}

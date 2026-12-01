@@ -70,6 +70,16 @@ func DefaultSpec() dao.Spec {
 	return dao.DEFAULT_SPEC
 }
 
+// DefaultTheme returns the theme named default, which `sake exec` uses
+func DefaultTheme() dao.Theme {
+	if misc.Config != nil {
+		if theme, err := misc.Config.GetTheme("default"); err == nil {
+			return *theme
+		}
+	}
+	return dao.DEFAULT_THEME
+}
+
 // ShowSpec shows the options of taskSpec, the spec of the task to run, except
 // the options changed in the view
 func (spec *TSpec) ShowSpec(taskSpec dao.Spec) {
