@@ -88,7 +88,7 @@ func TestPagesRestoreState(t *testing.T) {
 	tags := []string{"db", "web"}
 
 	old := CreateRunPage(tasks, servers, tags)
-	old.taskData.TasksSelected["deploy"] = true
+	old.taskData.TaskTableView.ToggleSelectRow("deploy")
 	for _, server := range servers {
 		old.serverData.ServersSelected[server.Name] = true
 	}

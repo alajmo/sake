@@ -68,8 +68,8 @@ func TestTaskTableSelectsTaskOfRow(t *testing.T) {
 func TestSelectedTasksHiddenByFilter(t *testing.T) {
 	setSelectionTestConfig(t)
 	data := CreateTasksData(selectionTestTasks, []string{"Task", "Description"}, 1, true, true, true)
-	data.TasksSelected["deploy"] = true
-	data.TasksSelected["build"] = true
+	data.toggleSelectTask("deploy")
+	data.toggleSelectTask("build")
 
 	*data.taskFilterValue = "compile"
 	data.filterTasks()
@@ -168,5 +168,31 @@ func TestFilteredPaneKeepsCursorOnFocus(t *testing.T) {
 	data.ServerTreeView.Tree.Focus(noDelegate)
 	if current := data.ServerTreeView.Tree.GetCurrentNode(); current != last {
 		t.Errorf("tree cursor is on %q, want %q", current.GetText(), last.GetText())
+	}
+}
+
+// Selected tasks run in the order they were selected, also after a reload
+func TestSelectedTasksInSelectionOrder(t *testing.T) {
+	setSelectionTestConfig(t)
+	// The config has deploy before build
+	data := CreateTasksData(selectionTestTasks, []string{"Task"}, 1, true, true, true)
+
+	data.toggleSelectTask("build")
+	data.toggleSelectTask("deploy")
+	if got := taskIDs(data.GetSelectedTaskObjects()); !slices.Equal(got, []string{"build", "deploy"}) {
+		t.Errorf("selected tasks are %v, want [build deploy]", got)
+	}
+
+	// Selecting build again puts it last
+	data.toggleSelectTask("build")
+	data.toggleSelectTask("build")
+	if got := taskIDs(data.GetSelectedTaskObjects()); !slices.Equal(got, []string{"deploy", "build"}) {
+		t.Errorf("selected tasks are %v, want [deploy build]", got)
+	}
+
+	reloaded := CreateTasksData(selectionTestTasks, []string{"Task"}, 1, true, true, true)
+	reloaded.Restore(data)
+	if got := taskIDs(reloaded.GetSelectedTaskObjects()); !slices.Equal(got, []string{"deploy", "build"}) {
+		t.Errorf("selected tasks after a reload are %v, want [deploy build]", got)
 	}
 }

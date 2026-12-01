@@ -2,6 +2,7 @@ package views
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/rivo/tview"
@@ -21,6 +22,7 @@ type TTask struct {
 	Tasks           []dao.Task
 	TasksFiltered   []dao.Task
 	TasksSelected   map[string]bool
+	selectedOrder   []string // The selected task IDs, in the order they were selected
 	taskFilterValue *string
 	Headers         []string
 	ShowHeaders     bool
@@ -232,7 +234,7 @@ func (t *TTask) getTreeHierarchy() []components.TNode {
 }
 
 func (t *TTask) toggleSelectTask(id string) {
-	t.TasksSelected[id] = !t.TasksSelected[id]
+	t.setSelected(id, !t.TasksSelected[id])
 	t.TaskTableView.ToggleSelectCurrentRow(id)
 	t.TaskTreeView.ToggleSelectCurrentNode(id)
 }
@@ -262,7 +264,7 @@ func (t *TTask) filterTasks() {
 
 func (t *TTask) selectAllTasks() {
 	for _, task := range t.TasksFiltered {
-		t.TasksSelected[task.ID] = true
+		t.setSelected(task.ID, true)
 	}
 	t.TaskTableView.UpdateRowStyle()
 	t.TaskTreeView.UpdateTasksStyle()
@@ -270,7 +272,7 @@ func (t *TTask) selectAllTasks() {
 
 func (t *TTask) unselectAllTasks() {
 	for _, task := range t.TasksFiltered {
-		t.TasksSelected[task.ID] = false
+		t.setSelected(task.ID, false)
 	}
 	t.TaskTableView.UpdateRowStyle()
 	t.TaskTreeView.UpdateTasksStyle()
@@ -279,7 +281,7 @@ func (t *TTask) unselectAllTasks() {
 // clearTaskSelections unselects every task, also the ones the filter hides
 func (t *TTask) clearTaskSelections() {
 	for id := range t.TasksSelected {
-		t.TasksSelected[id] = false
+		t.setSelected(id, false)
 	}
 	t.TaskTableView.UpdateRowStyle()
 	t.TaskTreeView.UpdateTasksStyle()
@@ -350,8 +352,14 @@ func (t *TTask) editTask(id string) {
 // Restore keeps the selections and the filter of old, this view before a
 // reload, for the tasks that are still there
 func (t *TTask) Restore(old *TTask) {
+	exists := make(map[string]bool, len(t.Tasks))
 	for _, task := range t.Tasks {
-		t.TasksSelected[task.ID] = old.TasksSelected[task.ID]
+		exists[task.ID] = true
+	}
+	for _, id := range old.selectedOrder {
+		if exists[id] {
+			t.setSelected(id, true)
+		}
 	}
 	*t.taskFilterValue = *old.taskFilterValue
 	t.filterTasks()
@@ -362,14 +370,34 @@ func (t *TTask) GetFilteredTasks() []dao.Task {
 	return t.TasksFiltered
 }
 
-// GetSelectedTaskObjects returns the selected tasks the filter shows, so a run
-// never includes a task that isn't on screen
+// GetSelectedTaskObjects returns the selected tasks the filter shows, in the
+// order they were selected, as `sake run b a` runs b first. A run never
+// includes a task that isn't on screen.
 func (t *TTask) GetSelectedTaskObjects() []dao.Task {
-	var selected []dao.Task
+	shown := make(map[string]dao.Task, len(t.TasksFiltered))
 	for _, task := range t.TasksFiltered {
-		if t.TasksSelected[task.ID] {
+		shown[task.ID] = task
+	}
+
+	var selected []dao.Task
+	for _, id := range t.selectedOrder {
+		if task, found := shown[id]; found {
 			selected = append(selected, task)
 		}
 	}
 	return selected
+}
+
+// setSelected selects or unselects the task id, keeping the order of the
+// selections
+func (t *TTask) setSelected(id string, selected bool) {
+	if t.TasksSelected[id] == selected {
+		return
+	}
+	t.TasksSelected[id] = selected
+	if selected {
+		t.selectedOrder = append(t.selectedOrder, id)
+	} else {
+		t.selectedOrder = slices.DeleteFunc(t.selectedOrder, func(s string) bool { return s == id })
+	}
 }
