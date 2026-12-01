@@ -8,6 +8,7 @@ import (
 	"github.com/rivo/tview"
 
 	"github.com/alajmo/sake/core/dao"
+	"github.com/alajmo/sake/core/tui/components"
 	"github.com/alajmo/sake/core/tui/misc"
 )
 
@@ -110,5 +111,37 @@ func TestSelectedServersHiddenByFilter(t *testing.T) {
 	data.filterServers()
 	if got := serverNames(data.GetSelectedServerObjects()); len(got) > 0 {
 		t.Errorf("selected servers are %v after clearing the selections", got)
+	}
+}
+
+// treeServerNames returns the names of the servers in the tree's nodes
+func treeServerNames(nodes []components.TNode) []string {
+	var names []string
+	for _, node := range nodes {
+		if node.Type == "group" {
+			for _, child := range *node.Children {
+				names = append(names, child.ID)
+			}
+		} else {
+			names = append(names, node.ID)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// The tree shows every server, also when IP and hostname hosts are mixed
+func TestServerTreeShowsAllServers(t *testing.T) {
+	setSelectionTestConfig(t)
+	for _, servers := range [][]dao.Server{
+		// IP grouping is used
+		{{Name: "api", Host: "10.0.0.2"}, {Name: "db", Host: "db.example.com"}, {Name: "web", Host: "10.0.0.1"}},
+		// Hostname grouping is used
+		{{Name: "api", Host: "api.example.com"}, {Name: "db", Host: "10.0.0.1"}, {Name: "web", Host: "web.example.com"}},
+	} {
+		data := CreateServersData(servers, nil, []string{"Server", "Host"}, 1, true, true, true, false)
+		if got := treeServerNames(data.getServerTreeHierarchy()); !slices.Equal(got, []string{"api", "db", "web"}) {
+			t.Errorf("tree shows %v, want [api db web]", got)
+		}
 	}
 }

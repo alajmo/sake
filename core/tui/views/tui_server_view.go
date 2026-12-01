@@ -2,9 +2,11 @@ package views
 
 import (
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 
@@ -407,6 +409,13 @@ func (s *TServer) groupServersByCommonPrefix() map[string][]dao.Server {
 		}
 	}
 
+	// The servers of the grouping that isn't used are shown flat
+	addUngrouped := func(groups map[string][]dao.Server) {
+		for _, key := range slices.Sorted(maps.Keys(groups)) {
+			ungrouped = append(ungrouped, groups[key]...)
+		}
+	}
+
 	// Use the grouping that has more meaningful groups. Iterate the group maps
 	// in sorted key order so demoted single-server groups land in `ungrouped`
 	// deterministically (ranging the map directly reshuffles the flat section).
@@ -425,6 +434,7 @@ func (s *TServer) groupServersByCommonPrefix() map[string][]dao.Server {
 				ungrouped = append(ungrouped, servers...)
 			}
 		}
+		addUngrouped(hostnameGroups)
 	} else if hostnameMeaningful > 0 {
 		// Use hostname grouping
 		domains := make([]string, 0, len(hostnameGroups))
@@ -440,6 +450,7 @@ func (s *TServer) groupServersByCommonPrefix() map[string][]dao.Server {
 				ungrouped = append(ungrouped, servers...)
 			}
 		}
+		addUngrouped(ipGroups)
 	}
 
 	// Add ungrouped servers as flat
