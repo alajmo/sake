@@ -10,12 +10,20 @@ import (
 	"github.com/rivo/tview"
 )
 
-func RunTui(config *dao.Config, reload bool) {
+// ConfigOptions are the flags the config was read with, which a reload reads it
+// with again
+type ConfigOptions struct {
+	UserConfigPath string
+	SSHConfigPath  string
+	NoColor        bool
+}
+
+func RunTui(config *dao.Config, options ConfigOptions, reload bool) {
 	// Expand the servers of inventory scripts, as `sake run` does
 	err := config.ParseInventory([]string{})
 	core.CheckIfError(err)
 
-	app := NewApp(config)
+	app := NewApp(config, options)
 
 	if reload {
 		WatchFiles(app, config.Path)
@@ -27,14 +35,16 @@ func RunTui(config *dao.Config, reload bool) {
 }
 
 type App struct {
-	App  *tview.Application
-	Path string
+	App     *tview.Application
+	Path    string
+	Options ConfigOptions
 }
 
-func NewApp(config *dao.Config) *App {
+func NewApp(config *dao.Config, options ConfigOptions) *App {
 	app := &App{
-		App:  tview.NewApplication(),
-		Path: config.Path,
+		App:     tview.NewApplication(),
+		Path:    config.Path,
+		Options: options,
 	}
 	app.setupApp(config)
 
@@ -45,12 +55,20 @@ func (app *App) Run() error {
 	return app.App.SetRoot(misc.Pages, true).EnableMouse(true).Run()
 }
 
+// readConfig reads the config as at start: with the same flags, and with the
+// servers of inventory scripts expanded
+func (app *App) readConfig() (dao.Config, error) {
+	config, err := dao.ReadConfig(app.Path, app.Options.UserConfigPath, app.Options.SSHConfigPath, app.Options.NoColor)
+	if err != nil {
+		return config, err
+	}
+	err = config.ParseInventory([]string{})
+	return config, err
+}
+
 func (app *App) Reload() {
 	// Read + parse the config off the event loop so disk I/O does not block the UI.
-	config, configErr := dao.ReadConfig(app.Path, "", "", false)
-	if configErr == nil {
-		configErr = config.ParseInventory([]string{})
-	}
+	config, configErr := app.readConfig()
 	if configErr != nil {
 		// A transient bad save while editing the watched file must not kill the
 		// TUI. Surface the parse error and keep the previously loaded config.

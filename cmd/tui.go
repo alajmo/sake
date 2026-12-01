@@ -33,7 +33,12 @@ a task on the server with ` + "`sake run`" + ` first.`,
 		Run: func(cmd *cobra.Command, args []string) {
 			core.CheckIfError(*configErr)
 
-			tui.RunTui(config, reload)
+			options := tui.ConfigOptions{
+				UserConfigPath: userConfigPath,
+				SSHConfigPath:  sshConfigPath,
+				NoColor:        noColor,
+			}
+			tui.RunTui(config, options, reload)
 		},
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 			return nil, cobra.ShellCompDirectiveNoFileComp
