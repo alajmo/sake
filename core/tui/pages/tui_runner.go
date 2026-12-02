@@ -95,6 +95,30 @@ func runInView(config *dao.Config, canceler *run.Canceler, task *dao.Task, serve
 		Canceler:         canceler,
 	}
 
+	// Refuse a task before evaluating any of its $(...) env: the config sets
+	// what's checked here, which the Options view doesn't change
+	name := dao.SelectFirstNonEmpty(task.ID, task.Name)
+
+	// A task that asks before running (or before each command) can't ask in
+	// the TUI, and shouldn't run without asking
+	if task.Spec.Confirm || task.Spec.Step {
+		_, _ = fmt.Fprintf(writer, "[red]Error: task %s asks before running (confirm or step), which the TUI can't do, run it with `sake run` instead[-]\n", misc.Escape(name))
+		return fmt.Errorf("task %s asks before running", name)
+	}
+
+	// attach opens an SSH session after the run, which the TUI doesn't do
+	if task.Attach {
+		_, _ = fmt.Fprintf(writer, "[yellow]Task %s has attach, which the TUI doesn't do, run it with `sake run` to attach[-]\n", misc.Escape(name))
+	}
+
+	// A tty command replaces the sake process, which would end the TUI
+	for _, cmd := range task.Tasks {
+		if cmd.TTY {
+			_, _ = fmt.Fprintf(writer, "[red]Error: task %s uses tty, which can't run in the TUI, run it with `sake run` instead[-]\n", misc.Escape(name))
+			return fmt.Errorf("task %s uses tty", name)
+		}
+	}
+
 	if err := runner.SetKnownHostsFile(""); err != nil {
 		_, _ = fmt.Fprintf(writer, "[red]Error setting the known hosts file: %s[-]\n", misc.Escape(err.Error()))
 		return err
@@ -123,28 +147,6 @@ func runInView(config *dao.Config, canceler *run.Canceler, task *dao.Task, serve
 	hideOutput := task.Spec.Output == "none"
 	if hideOutput {
 		task.Spec.Output = "table"
-	}
-
-	name := dao.SelectFirstNonEmpty(task.ID, task.Name)
-
-	// A task that asks before running (or before each command) can't ask in
-	// the TUI, and shouldn't run without asking
-	if task.Spec.Confirm || task.Spec.Step {
-		_, _ = fmt.Fprintf(writer, "[red]Error: task %s asks before running (confirm or step), which the TUI can't do, run it with `sake run` instead[-]\n", misc.Escape(name))
-		return fmt.Errorf("task %s asks before running", name)
-	}
-
-	// attach opens an SSH session after the run, which the TUI doesn't do
-	if task.Attach {
-		_, _ = fmt.Fprintf(writer, "[yellow]Task %s has attach, which the TUI doesn't do, run it with `sake run` to attach[-]\n", misc.Escape(name))
-	}
-
-	// A tty command replaces the sake process, which would end the TUI
-	for _, cmd := range task.Tasks {
-		if cmd.TTY {
-			_, _ = fmt.Fprintf(writer, "[red]Error: task %s uses tty, which can't run in the TUI, run it with `sake run` instead[-]\n", misc.Escape(name))
-			return fmt.Errorf("task %s uses tty", name)
-		}
 	}
 
 	// Parse servers

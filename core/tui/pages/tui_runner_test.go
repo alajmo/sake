@@ -63,6 +63,8 @@ tasks:
   stepped:
     spec:
       step: true
+    env:
+      MARK: $(touch "$MARK_FILE")
     # Fails the test run if it runs
     cmd: echo 'stepped task ran'; exit 1
 
@@ -650,5 +652,20 @@ func TestRunInViewOutputNoneOmitEmpty(t *testing.T) {
 	shown := runInTestView(t, config, "quiet-fail", none, "quiet", "loud")
 	if !strings.Contains(shown, "loud | loud-fail: exit status 1") || strings.Count(shown, "exit status") != 1 {
 		t.Errorf("output none with omit empty doesn't show loud's failure once:\n%s", shown)
+	}
+}
+
+// A refused task's $(...) env doesn't run
+func TestRunInViewRefusesBeforeEnv(t *testing.T) {
+	config := readRunnerTestConfig(t)
+	mark := filepath.Join(t.TempDir(), "mark")
+	t.Setenv("MARK_FILE", mark)
+
+	shown := runInTestView(t, config, "stepped", withOutput("text"))
+	if !strings.Contains(shown, "asks before running") {
+		t.Fatalf("doesn't refuse task stepped:\n%s", shown)
+	}
+	if _, err := os.Stat(mark); err == nil {
+		t.Error("a refused task's $(...) env runs")
 	}
 }
