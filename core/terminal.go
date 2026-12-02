@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os/exec"
 	"sync"
 )
@@ -17,7 +18,8 @@ var NoTerminal bool
 // terminal, which StopCommands stops
 var detachedCmds = struct {
 	sync.Mutex
-	cmds map[*exec.Cmd]bool
+	cmds    map[*exec.Cmd]bool
+	stopped bool // StopCommands ran, as sake is quitting
 }{cmds: make(map[*exec.Cmd]bool)}
 
 // CommandContext returns exec.CommandContext(ctx, name, args...), for a
@@ -39,7 +41,8 @@ func Command(name string, args ...string) *exec.Cmd {
 
 // CombinedOutput runs cmd, made with CommandContext, and returns its combined
 // stdout and stderr, as cmd.CombinedOutput does. Without the terminal, it's
-// one of the commands StopCommands stops.
+// one of the commands StopCommands stops, and it doesn't start once sake is
+// quitting.
 func CombinedOutput(cmd *exec.Cmd) ([]byte, error) {
 	if !NoTerminal {
 		return cmd.CombinedOutput()
@@ -48,11 +51,17 @@ func CombinedOutput(cmd *exec.Cmd) ([]byte, error) {
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
+
+	// Started and kept under the lock, so StopCommands can't come between
+	detachedCmds.Lock()
+	if detachedCmds.stopped {
+		detachedCmds.Unlock()
+		return nil, errors.New("sake is quitting")
+	}
 	if err := cmd.Start(); err != nil {
+		detachedCmds.Unlock()
 		return nil, err
 	}
-
-	detachedCmds.Lock()
 	detachedCmds.cmds[cmd] = true
 	detachedCmds.Unlock()
 
@@ -66,10 +75,12 @@ func CombinedOutput(cmd *exec.Cmd) ([]byte, error) {
 }
 
 // StopCommands kills the running commands CombinedOutput started without the
-// terminal, with the processes they started, for when sake quits
+// terminal, with the processes they started, for when sake quits. No more
+// start after it.
 func StopCommands() {
 	detachedCmds.Lock()
 	defer detachedCmds.Unlock()
+	detachedCmds.stopped = true
 	for cmd := range detachedCmds.cmds {
 		killGroup(cmd)
 	}

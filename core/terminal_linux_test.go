@@ -90,6 +90,11 @@ func TestEvaluationStops(t *testing.T) {
 	}
 
 	done, sleep = startDetached(t, context.Background())
+	t.Cleanup(func() {
+		detachedCmds.Lock()
+		detachedCmds.stopped = false
+		detachedCmds.Unlock()
+	})
 	StopCommands()
 	select {
 	case <-done:
@@ -98,5 +103,10 @@ func TestEvaluationStops(t *testing.T) {
 	}
 	if !gone(sleep) {
 		t.Error("an evaluation's sleep still runs after StopCommands")
+	}
+
+	// sake is quitting, so no more evaluations start
+	if out, err := CombinedOutput(CommandContext(context.Background(), "bash", "-c", "echo started")); err == nil {
+		t.Errorf("an evaluation starts after StopCommands, and gives %q", out)
 	}
 }
