@@ -255,3 +255,41 @@ func TestCancelerClosesConnections(t *testing.T) {
 		t.Fatal("the connection is still open after Cancel")
 	}
 }
+
+// Canceling a run aborts the SSH connections it's making
+func TestCancelerAbortsConnecting(t *testing.T) {
+	// A server that accepts connections and never answers
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+		}
+	}()
+
+	password := "unused"
+	servers := []dao.Server{{Name: "silent", Host: "127.0.0.1", Port: uint16(listener.Addr().(*net.TCPAddr).Port), User: "test", Password: &password}}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	canceler := NewCanceler()
+	runner := &Run{Servers: servers, Task: task, Config: dao.Config{DefaultTimeout: 20, DisableVerifyHost: true}, NoPrompt: true, Canceler: canceler}
+
+	time.AfterFunc(200*time.Millisecond, canceler.Cancel)
+	done := make(chan error, 1)
+	go func() {
+		numClients := len(servers) * 2
+		_, err := runner.SetClients(task, &core.RunFlags{}, numClients, make(chan Client, numClients), make(chan ErrConnect, numClients))
+		done <- err
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("connecting goes on after Cancel")
+	}
+}

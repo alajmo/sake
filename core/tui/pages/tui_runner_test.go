@@ -3,6 +3,8 @@
 package pages
 
 import (
+	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -509,5 +511,53 @@ func TestSplitLines(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("splitLines takes more than 5 s for a 1 MB line")
+	}
+}
+
+// A run canceled while it connects ends, without listing the host it didn't
+// reach as unreachable
+func TestRunInViewCanceledWhileConnecting(t *testing.T) {
+	config := readRunnerTestConfig(t)
+	task, err := config.GetTask("brackets")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A server that accepts connections and never answers
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+		}
+	}()
+	password := "unused"
+	silent := dao.Server{Name: "silent", Host: "127.0.0.1", Port: uint16(listener.Addr().(*net.TCPAddr).Port), User: "test", Password: &password}
+
+	canceler := run.NewCanceler()
+	time.AfterFunc(200*time.Millisecond, canceler.Cancel)
+	view := tview.NewTextView().SetDynamicColors(true)
+	done := make(chan error, 1)
+	go func() {
+		done <- runInView(&config, canceler, task, []dao.Server{silent}, misc.NewThreadSafeWriter(view), views.TSpec{})
+	}()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, run.ErrCanceled) {
+			t.Errorf("run gives %v, want ErrCanceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run goes on connecting after Cancel")
+	}
+	if shown := view.GetText(true); strings.Contains(shown, "Unreachable") {
+		t.Errorf("a canceled run lists unreachable hosts:\n%s", shown)
 	}
 }

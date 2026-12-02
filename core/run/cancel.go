@@ -1,8 +1,12 @@
 package run
 
 import (
+	"context"
 	"errors"
+	"net"
 	"sync"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // ErrCanceled is returned for a command or connection that would start after
@@ -19,11 +23,16 @@ type Canceler struct {
 	canceled bool
 	stops    map[int]func()
 	next     int
+
+	// Done when the run is canceled, for connections being made
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 // NewCanceler returns a Canceler for a run
 func NewCanceler() *Canceler {
-	return &Canceler{stops: make(map[int]func())}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Canceler{stops: make(map[int]func()), ctx: ctx, cancel: cancel}
 }
 
 // Cancel stops what the run started, and keeps it from starting more
@@ -34,6 +43,7 @@ func (c *Canceler) Cancel() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.canceled = true
+	c.cancel()
 	for id, stop := range c.stops {
 		stop()
 		delete(c.stops, id)
@@ -74,4 +84,34 @@ func (c *Canceler) start(start func() error, stop func()) (forget func(), err er
 		delete(c.stops, id)
 		c.mu.Unlock()
 	}, nil
+}
+
+// dialSSH returns ssh.Dial, which with a Canceler Cancel aborts, also while it
+// connects or sets up the SSH connection
+func (c *Canceler) dialSSH() SSHDialFunc {
+	if c == nil {
+		return ssh.Dial
+	}
+	return func(network, addr string, config *ssh.ClientConfig) (*ssh.Client, error) {
+		dialer := net.Dialer{Timeout: config.Timeout}
+		conn, err := dialer.DialContext(c.ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+
+		// Cancel closes the connection while the SSH connection is set up
+		forget, err := c.start(func() error { return nil }, func() { _ = conn.Close() })
+		if err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		defer forget()
+
+		sshConn, chans, reqs, err := ssh.NewClientConn(conn, addr, config)
+		if err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		return ssh.NewClient(sshConn, chans, reqs), nil
+	}
 }

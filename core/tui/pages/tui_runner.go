@@ -163,6 +163,11 @@ func runInView(config *dao.Config, canceler *run.Canceler, task *dao.Task, serve
 	// Close the connections to the reachable hosts, also when the run stops early
 	defer runner.CleanupClients()
 
+	// Canceled while connecting: the hosts it didn't reach aren't unreachable
+	if canceler.Canceled() {
+		return run.ErrCanceled
+	}
+
 	if len(errConnect) > 0 {
 		_, _ = fmt.Fprintf(writer, "[yellow]Unreachable hosts:[-]\n")
 		for _, e := range errConnect {

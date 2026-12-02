@@ -381,7 +381,7 @@ func (run *Run) SetClients(
 						AuthMethod: authMethod,
 						NoPrompt:   run.NoPrompt,
 					}
-					if err := bastion.Connect(ssh.Dial, run.Config.DisableVerifyHost, run.Config.KnownHostsFile, run.Config.DefaultTimeout, mu); err != nil {
+					if err := bastion.Connect(run.Canceler.dialSSH(), run.Config.DisableVerifyHost, run.Config.KnownHostsFile, run.Config.DefaultTimeout, mu); err != nil {
 						errCh <- *err
 						return
 					}
@@ -407,7 +407,7 @@ func (run *Run) SetClients(
 				return
 			}
 		} else {
-			if err := remote.Connect(ssh.Dial, run.Config.DisableVerifyHost, run.Config.KnownHostsFile, run.Config.DefaultTimeout, mu); err != nil {
+			if err := remote.Connect(run.Canceler.dialSSH(), run.Config.DisableVerifyHost, run.Config.KnownHostsFile, run.Config.DefaultTimeout, mu); err != nil {
 				errCh <- *err
 				return
 			}
