@@ -370,6 +370,19 @@ func (run *Run) SetClients(
 			remote.Sessions = append(remote.Sessions, SSHSession{})
 		}
 
+		// Canceling the run closes a bastion's connection, which ends the
+		// connections made through it, also one still being made. If it's
+		// already canceled, the server is unreachable.
+		keepBastion := func(bastion *SSHClient) bool {
+			closeConn := func() { _ = bastion.conn.Close() }
+			if _, err := run.Canceler.start(func() error { return nil }, closeConn); err != nil {
+				closeConn()
+				errCh <- ErrConnect{Name: server.Name, User: server.User, Host: server.Host, Port: server.Port, Reason: err.Error()}
+				return false
+			}
+			return true
+		}
+
 		if len(server.Bastions) > 0 {
 			var bastion *SSHClient
 			for _, bastionServer := range server.Bastions {
@@ -386,6 +399,9 @@ func (run *Run) SetClients(
 						errCh <- *err
 						return
 					}
+					if !keepBastion(bastion) {
+						return
+					}
 				} else {
 					bastt := &SSHClient{
 						Name:       "Bastion",
@@ -398,6 +414,9 @@ func (run *Run) SetClients(
 
 					if err := bastt.Connect(bastion.DialThrough, run.Config.DisableVerifyHost, run.Config.KnownHostsFile, run.Config.DefaultTimeout, mu); err != nil {
 						errCh <- *err
+						return
+					}
+					if !keepBastion(bastt) {
 						return
 					}
 					bastion = bastt
