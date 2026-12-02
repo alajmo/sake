@@ -7,6 +7,9 @@ import (
 	"github.com/alajmo/sake/core/tui/misc"
 )
 
+// maxOutputLines is how many lines the output keeps, the oldest are dropped
+const maxOutputLines = 50000
+
 type TOutput struct {
 	Root   *tview.Flex
 	Output *tview.TextView
@@ -17,7 +20,8 @@ func (t *TOutput) Create() {
 	output := tview.NewTextView().
 		SetDynamicColors(true).
 		SetScrollable(true).
-		SetWordWrap(true)
+		SetWordWrap(true).
+		SetMaxLines(maxOutputLines)
 	// Follow new output, until the user scrolls up
 	output.ScrollToEnd()
 

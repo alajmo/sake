@@ -2,6 +2,7 @@ package components
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/gdamore/tcell/v2"
@@ -54,5 +55,33 @@ func TestOutputFollowsEnd(t *testing.T) {
 	write(10)
 	if row, _ := output.Output.GetScrollOffset(); row == 0 {
 		t.Error("the output doesn't follow new output after FollowEnd")
+	}
+}
+
+// The output keeps the last maxOutputLines lines
+func TestOutputMaxLines(t *testing.T) {
+	output := &TOutput{}
+	output.Create()
+
+	var lines strings.Builder
+	for i := range maxOutputLines + 10 {
+		fmt.Fprintf(&lines, "line %d\n", i)
+	}
+	output.Write(lines.String())
+
+	// tview drops the oldest lines when it draws
+	screen := tcell.NewSimulationScreen("")
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Fini()
+	output.Root.SetRect(0, 0, 40, 8)
+	output.Root.Draw(screen)
+
+	// tview counts the empty line after the last newline too
+	shown := output.Output.GetText(true)
+	last := fmt.Sprintf("line %d\n", maxOutputLines+9)
+	if lines := strings.Count(shown, "\n"); lines > maxOutputLines || !strings.HasSuffix(shown, last) {
+		t.Errorf("the output keeps %d lines, ending with %q, want at most %d, ending with %q", lines, shown[max(0, len(shown)-12):], maxOutputLines, last)
 	}
 }
