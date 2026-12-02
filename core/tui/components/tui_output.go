@@ -18,6 +18,8 @@ func (t *TOutput) Create() {
 		SetDynamicColors(true).
 		SetScrollable(true).
 		SetWordWrap(true)
+	// Follow new output, until the user scrolls up
+	output.ScrollToEnd()
 
 	output.SetBackgroundColor(misc.STYLE_ITEM.Bg)
 	output.SetTextColor(misc.STYLE_ITEM.Fg)
@@ -101,6 +103,11 @@ func (t *TOutput) Create() {
 		misc.PreviousPane = t.Output
 		misc.SetActive(t.Root.Box, t.Title, false)
 	})
+}
+
+// FollowEnd scrolls to the end, and follows new output from there
+func (t *TOutput) FollowEnd() {
+	t.Output.ScrollToEnd()
 }
 
 func (t *TOutput) Clear() {

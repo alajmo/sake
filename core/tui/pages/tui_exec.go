@@ -281,10 +281,11 @@ func (e *TExecPage) execCommand() {
 		return
 	}
 
-	// Clear output if option is set
+	// Clear output if option is set, and follow the run's output
 	if e.spec.ClearBeforeRun {
 		e.outputView.Clear()
 	}
+	e.outputView.FollowEnd()
 
 	// Get writer for output
 	writer := e.outputView.GetWriter()

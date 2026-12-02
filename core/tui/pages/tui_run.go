@@ -354,10 +354,11 @@ func (r *TRunPage) runTasks() {
 		return
 	}
 
-	// Clear output if option is set
+	// Clear output if option is set, and follow the run's output
 	if r.spec.ClearBeforeRun {
 		r.outputView.Clear()
 	}
+	r.outputView.FollowEnd()
 
 	// Get writer for output
 	writer := r.outputView.GetWriter()
