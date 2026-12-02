@@ -321,15 +321,19 @@ func runTask(
 			core.CheckIfError(err)
 		}
 	} else {
-		err := config.ParseInventory(userArgs)
-		core.CheckIfError(err)
-
-		// If many tasks are provided:
-		//
+		// Find every task first, so that one that doesn't exist fails before
+		// inventory scripts run
+		var tasks []*dao.Task
 		for _, taskID := range taskIDs {
 			task, err := config.GetTask(taskID)
 			core.CheckIfError(err)
+			tasks = append(tasks, task)
+		}
 
+		err := config.ParseInventory(userArgs)
+		core.CheckIfError(err)
+
+		for _, task := range tasks {
 			servers, err := config.GetTaskServers(task, runFlags, setRunFlags)
 			core.CheckIfError(err)
 
