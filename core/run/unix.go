@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -130,9 +131,14 @@ func setOwnProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }
 
-// killGrace is how long a process group gets to end after SIGTERM, before it
-// gets SIGKILL
-var killGrace = 3 * time.Second
+// killGrace is how long (a time.Duration) a process group gets to end after
+// SIGTERM, before it gets SIGKILL. It's atomic, as tests change it while
+// stops of earlier tests may still read it.
+var killGrace atomic.Int64
+
+func init() {
+	killGrace.Store(int64(3 * time.Second))
+}
 
 // stopProcessGroup ends the process group of cmd, started with
 // setOwnProcessGroup: SIGTERM, and SIGKILL if it's still there after
@@ -144,7 +150,7 @@ func stopProcessGroup(cmd *exec.Cmd, reaped <-chan struct{}) (wait func()) {
 	// A stopped process gets the signal once it continues
 	_ = syscall.Kill(-pgid, syscall.SIGCONT)
 
-	grace := killGrace
+	grace := time.Duration(killGrace.Load())
 	deadline := time.Now().Add(grace)
 	done := make(chan struct{})
 	go func() {

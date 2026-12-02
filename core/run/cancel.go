@@ -35,18 +35,23 @@ func NewCanceler() *Canceler {
 	return &Canceler{stops: make(map[int]func()), ctx: ctx, cancel: cancel}
 }
 
-// Cancel stops what the run started, and keeps it from starting more
+// Cancel stops what the run started, and keeps it from starting more. It
+// returns at once: the stops run in their own goroutines, as one can block
+// (taskkill on Windows, closing a connection through a stalled bastion), and
+// Cancel runs on the TUI's event loop.
 func (c *Canceler) Cancel() {
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.canceled = true
 	c.cancel()
-	for id, stop := range c.stops {
-		stop()
-		delete(c.stops, id)
+	stops := c.stops
+	c.stops = make(map[int]func())
+	c.mu.Unlock()
+
+	for _, stop := range stops {
+		go stop()
 	}
 }
 

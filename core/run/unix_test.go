@@ -177,9 +177,9 @@ func TestCancelerStopsLocalCommands(t *testing.T) {
 // A command that ignores SIGTERM gets SIGKILL after killGrace, when its run
 // is canceled and when sake quits
 func TestStopKillsCommandsIgnoringTerm(t *testing.T) {
-	previous := killGrace
-	killGrace = 200 * time.Millisecond
-	t.Cleanup(func() { killGrace = previous })
+	previous := killGrace.Load()
+	killGrace.Store(int64(200 * time.Millisecond))
+	t.Cleanup(func() { killGrace.Store(previous) })
 
 	start := func(canceler *Canceler) *LocalhostClient {
 		t.Helper()

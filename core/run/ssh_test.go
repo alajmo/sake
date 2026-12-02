@@ -382,3 +382,24 @@ func TestCancelerAbortsConnectingThroughBastion(t *testing.T) {
 		t.Fatal("connecting through the bastion goes on after Cancel")
 	}
 }
+
+// Cancel returns at once, also when a stop blocks
+func TestCancelDoesntWaitForStops(t *testing.T) {
+	canceler := NewCanceler()
+	blocked := make(chan struct{})
+	t.Cleanup(func() { close(blocked) })
+	if _, err := canceler.start(func() error { return nil }, func() { <-blocked }); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan bool)
+	go func() {
+		canceler.Cancel()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Cancel waits for a stop that blocks")
+	}
+}
