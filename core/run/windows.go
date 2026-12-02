@@ -5,6 +5,7 @@ package run
 
 import (
 	"os/exec"
+	"strconv"
 
 	"github.com/alajmo/sake/core/dao"
 )
@@ -12,9 +13,13 @@ import (
 // setOwnProcessGroup does nothing on Windows
 func setOwnProcessGroup(cmd *exec.Cmd) {}
 
-// stopProcessGroup ends cmd, but not the processes it started
+// stopProcessGroup ends cmd and the processes it started, at once: killing
+// only cmd would leave them holding its output pipes, so its run wouldn't end
 func stopProcessGroup(cmd *exec.Cmd, reaped <-chan struct{}) (wait func()) {
-	_ = cmd.Process.Kill()
+	kill := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid))
+	if err := kill.Run(); err != nil {
+		_ = cmd.Process.Kill()
+	}
 	return func() {}
 }
 
