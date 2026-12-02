@@ -216,13 +216,16 @@ func runInView(config *dao.Config, canceler *run.Canceler, task *dao.Task, serve
 		var data dao.TableOutput
 		var report dao.ReportData
 		data, report, runErr = runner.Table(false, output)
-		data = omitEmpty(data, task.Spec.OmitEmptyRows, task.Spec.OmitEmptyColumns)
 
-		// Format table output for TUI
+		// Format table output for TUI. The failures are read from the whole
+		// table, whose rows and columns match the report's.
 		if hideOutput {
 			writeFailures(writer, data, report, task.Spec.Print)
-		} else if len(data.Headers) > 0 && len(data.Rows) > 0 {
-			writeTableOutput(writer, data)
+		} else {
+			data = omitEmpty(data, task.Spec.OmitEmptyRows, task.Spec.OmitEmptyColumns)
+			if len(data.Headers) > 0 && len(data.Rows) > 0 {
+				writeTableOutput(writer, data)
+			}
 		}
 	} else {
 		// Text output (default)

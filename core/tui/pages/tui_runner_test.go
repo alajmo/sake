@@ -89,6 +89,13 @@ tasks:
       output: table
     cmd: echo hello
 
+  quiet-fail:
+    tasks:
+      - name: quiet-ok
+        cmd: "true"
+      - name: loud-fail
+        cmd: if [ "$S_NAME" = loud ]; then echo x; exit 1; fi
+
   hidden:
     spec:
       output: none
@@ -626,5 +633,22 @@ func TestRunInViewAttach(t *testing.T) {
 	shown := runInTestView(t, config, "attached", withOutput("text"))
 	if !strings.Contains(shown, "has attach, which the TUI doesn't do") || !strings.Contains(shown, "attached task ran") {
 		t.Errorf("task with attach doesn't run with a note:\n%s", shown)
+	}
+}
+
+// With output none, Omit Empty Rows and Columns don't change which failures
+// are shown
+func TestRunInViewOutputNoneOmitEmpty(t *testing.T) {
+	config := readRunnerTestConfig(t)
+	none := views.TSpec{
+		Output:           "none",
+		OmitEmptyRows:    true,
+		OmitEmptyColumns: true,
+		AnyErrorsFatal:   false,
+		Changed:          views.TSpecOptions{Output: true, OmitEmptyRows: true, OmitEmptyColumns: true, AnyErrorsFatal: true},
+	}
+	shown := runInTestView(t, config, "quiet-fail", none, "quiet", "loud")
+	if !strings.Contains(shown, "loud | loud-fail: exit status 1") || strings.Count(shown, "exit status") != 1 {
+		t.Errorf("output none with omit empty doesn't show loud's failure once:\n%s", shown)
 	}
 }
