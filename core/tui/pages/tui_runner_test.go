@@ -71,6 +71,10 @@ tasks:
       confirm: true
     cmd: echo 'confirmed task ran'; exit 1
 
+  attached:
+    attach: true
+    cmd: echo 'attached task ran'
+
   tty:
     tty: true
     # Fails the test run if it replaces the test process
@@ -613,5 +617,14 @@ func TestRunInViewCancelEvaluation(t *testing.T) {
 	}
 	if shown := view.GetText(true); strings.Contains(shown, "slow-env ran") {
 		t.Errorf("the canceled task runs:\n%s", shown)
+	}
+}
+
+// A task with attach runs, and says that the TUI doesn't attach
+func TestRunInViewAttach(t *testing.T) {
+	config := readRunnerTestConfig(t)
+	shown := runInTestView(t, config, "attached", withOutput("text"))
+	if !strings.Contains(shown, "has attach, which the TUI doesn't do") || !strings.Contains(shown, "attached task ran") {
+		t.Errorf("task with attach doesn't run with a note:\n%s", shown)
 	}
 }

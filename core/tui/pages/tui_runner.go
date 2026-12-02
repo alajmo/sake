@@ -134,6 +134,11 @@ func runInView(config *dao.Config, canceler *run.Canceler, task *dao.Task, serve
 		return fmt.Errorf("task %s asks before running", name)
 	}
 
+	// attach opens an SSH session after the run, which the TUI doesn't do
+	if task.Attach {
+		_, _ = fmt.Fprintf(writer, "[yellow]Task %s has attach, which the TUI doesn't do, run it with `sake run` to attach[-]\n", misc.Escape(name))
+	}
+
 	// A tty command replaces the sake process, which would end the TUI
 	for _, cmd := range task.Tasks {
 		if cmd.TTY {

@@ -1,4 +1,4 @@
-.TH "SAKE" "1" "2026-12-02T00:13:09CET" "v0.16.0" "Sake Manual" "sake"
+.TH "SAKE" "1" "2026-12-02T09:03:19CET" "v0.16.0" "Sake Manual" "sake"
 .SH NAME
 sake - sake is a task runner for local and remote hosts
 
@@ -519,7 +519,8 @@ remote command once it notices.
 Runs don't ask questions: a server with an unknown host key, or an identity
 file that needs a passphrase, is unreachable. Add the key to ssh-agent, or run
 a task on the server with `sake run` first. Tasks that use tty, or ask
-before running (step, confirm), can't run in the TUI.
+before running (step, confirm), can't run in the TUI, and it doesn't attach to
+a server after a task with attach.
 
 
 .B Available Options:
