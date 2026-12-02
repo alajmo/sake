@@ -567,11 +567,17 @@ func TestRunInViewCanceledWhileConnecting(t *testing.T) {
 	}
 }
 
-// A task with output none shows only errors, not its output
+// A task with output none shows only the commands that fail, not its output
 func TestRunInViewOutputNone(t *testing.T) {
 	config := readRunnerTestConfig(t)
 	shown := runInTestView(t, config, "hidden", views.TSpec{})
-	if strings.Contains(shown, "secret token") || !strings.Contains(shown, "output isn't shown") {
+	if strings.Contains(shown, "secret token") || !strings.Contains(shown, "only the commands that fail are shown") {
 		t.Errorf("task with output none shows its output:\n%s", shown)
+	}
+
+	none := views.TSpec{Output: "none", Changed: views.TSpecOptions{Output: true}}
+	shown = runInTestView(t, config, "fail", none)
+	if strings.Contains(shown, "before") || !strings.Contains(shown, "fail: exit status 3") {
+		t.Errorf("task with output none doesn't show its failed command:\n%s", shown)
 	}
 }

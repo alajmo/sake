@@ -118,8 +118,8 @@ func runInView(config *dao.Config, canceler *run.Canceler, task *dao.Task, serve
 	// width. It shows text or a table.
 	task.Theme.Text.HeaderFiller = ""
 	task.Spec.Output = views.ViewOutput(task.Spec.Output)
-	// Output none shows only errors: run as a table, which shows the commands
-	// that fail to start (core holds them back for none), without the cells
+	// Output none shows only the commands that fail: run as a table, which
+	// has their errors (core holds start errors back for none), and show those
 	hideOutput := task.Spec.Output == "none"
 	if hideOutput {
 		task.Spec.Output = "table"
@@ -209,12 +209,13 @@ func runInView(config *dao.Config, canceler *run.Canceler, task *dao.Task, serve
 	if task.Spec.Output == "table" {
 		// Table output
 		var data dao.TableOutput
-		data, _, runErr = runner.Table(false, output)
+		var report dao.ReportData
+		data, report, runErr = runner.Table(false, output)
 		data = omitEmpty(data, task.Spec.OmitEmptyRows, task.Spec.OmitEmptyColumns)
 
 		// Format table output for TUI
 		if hideOutput {
-			_, _ = fmt.Fprintf(writer, "[yellow]The task's output is none, so its output isn't shown[-]\n")
+			writeFailures(writer, data, report, task.Spec.Print)
 		} else if len(data.Headers) > 0 && len(data.Rows) > 0 {
 			writeTableOutput(writer, data)
 		}
@@ -224,6 +225,33 @@ func runInView(config *dao.Config, canceler *run.Canceler, task *dao.Task, serve
 	}
 	writeRunError(writer, runErr)
 	return runErr
+}
+
+// writeFailures shows the commands that failed, for a task with output none:
+// the server, the command and the error, without the output
+func writeFailures(writer io.Writer, data dao.TableOutput, report dao.ReportData, print string) {
+	_, _ = fmt.Fprintf(writer, "[yellow]The task's output is none, so only the commands that fail are shown[-]\n")
+	for i, row := range data.Rows {
+		for j, status := range report.Tasks[i].Rows {
+			if status.Status != dao.Failed && status.Status != dao.Ignored {
+				continue
+			}
+
+			// The table puts the error after the output, except with print
+			// stdout, which leaves out an exit error
+			reason := fmt.Sprintf("exit code %d", status.ReturnCode)
+			if print != "stdout" || status.ReturnCode == 0 {
+				lines := splitLines(row.Columns[j+1])
+				reason = lines[len(lines)-1]
+			}
+			if status.Status == dao.Ignored {
+				reason += " (ignored)"
+			}
+
+			server := strings.TrimSpace(core.Strip(row.Columns[0]))
+			_, _ = fmt.Fprintf(writer, "[red]%s[-]\n", misc.Escape(fmt.Sprintf("%s | %s: %s", server, data.Headers[j+1], reason)))
+		}
+	}
 }
 
 // writeRunError shows why a run stopped, as the CLI does on exit. An ExecError
