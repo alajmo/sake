@@ -28,8 +28,11 @@ type TSpec struct {
 	OmitEmptyColumns  bool
 	AnyErrorsFatal    bool
 
-	// The options changed in the view
+	// The options changed in the view: different from the spec shown when the
+	// user changed them
 	Changed TSpecOptions
+	// The spec shown last, with the values the view shows for it
+	shown dao.Spec
 
 	// Shows the options in the controls
 	refresh func()
@@ -86,12 +89,16 @@ func DefaultTheme() dao.Theme {
 // ShowSpec shows the options of taskSpec, the spec of the task to run, except
 // the options changed in the view
 func (spec *TSpec) ShowSpec(taskSpec dao.Spec) {
+	spec.shown = taskSpec
+	spec.shown.Output = ViewOutput(taskSpec.Output)
+	// A spec without a strategy runs linear
+	spec.shown.Strategy = cmp.Or(taskSpec.Strategy, "linear")
+
 	if !spec.Changed.Output {
-		spec.Output = ViewOutput(taskSpec.Output)
+		spec.Output = spec.shown.Output
 	}
 	if !spec.Changed.Strategy {
-		// A spec without a strategy runs linear
-		spec.Strategy = cmp.Or(taskSpec.Strategy, "linear")
+		spec.Strategy = spec.shown.Strategy
 	}
 	if !spec.Changed.IgnoreErrors {
 		spec.IgnoreErrors = taskSpec.IgnoreErrors
@@ -123,6 +130,7 @@ func (spec *TSpec) Restore(old *TSpec) {
 	spec.OmitEmptyColumns = old.OmitEmptyColumns
 	spec.AnyErrorsFatal = old.AnyErrorsFatal
 	spec.Changed = old.Changed
+	spec.shown = old.shown
 	spec.refreshControls()
 }
 
@@ -191,7 +199,7 @@ func CreateSpecView() *TSpec {
 		Label1:   " Output: text ",
 		Label2:   " Output: table ",
 		Label3:   " Output: none ",
-		OnChange: func() { spec.Changed.Output = true },
+		OnChange: func() { spec.Changed.Output = spec.Output != spec.shown.Output },
 	}
 	outputType.Create()
 
@@ -204,17 +212,17 @@ func CreateSpecView() *TSpec {
 		Label1:   " Strategy: linear ",
 		Label2:   " Strategy: free ",
 		Label3:   " Strategy: host_pinned ",
-		OnChange: func() { spec.Changed.Strategy = true },
+		OnChange: func() { spec.Changed.Strategy = spec.Strategy != spec.shown.Strategy },
 	}
 	strategyType.Create()
 
 	// Checkboxes. Clear Before Run is the TUI's, not the task's.
-	clearBeforeRun := spec.AddCheckbox("Clear Before Run", &spec.ClearBeforeRun, nil)
-	ignoreErrors := spec.AddCheckbox("Ignore Errors", &spec.IgnoreErrors, &spec.Changed.IgnoreErrors)
-	ignoreUnreachable := spec.AddCheckbox("Ignore Unreachable", &spec.IgnoreUnreachable, &spec.Changed.IgnoreUnreachable)
-	omitEmptyRows := spec.AddCheckbox("Omit Empty Rows", &spec.OmitEmptyRows, &spec.Changed.OmitEmptyRows)
-	omitEmptyColumns := spec.AddCheckbox("Omit Empty Columns", &spec.OmitEmptyColumns, &spec.Changed.OmitEmptyColumns)
-	anyErrorsFatal := spec.AddCheckbox("Any Errors Fatal", &spec.AnyErrorsFatal, &spec.Changed.AnyErrorsFatal)
+	clearBeforeRun := spec.AddCheckbox("Clear Before Run", &spec.ClearBeforeRun, nil, nil)
+	ignoreErrors := spec.AddCheckbox("Ignore Errors", &spec.IgnoreErrors, &spec.Changed.IgnoreErrors, &spec.shown.IgnoreErrors)
+	ignoreUnreachable := spec.AddCheckbox("Ignore Unreachable", &spec.IgnoreUnreachable, &spec.Changed.IgnoreUnreachable, &spec.shown.IgnoreUnreachable)
+	omitEmptyRows := spec.AddCheckbox("Omit Empty Rows", &spec.OmitEmptyRows, &spec.Changed.OmitEmptyRows, &spec.shown.OmitEmptyRows)
+	omitEmptyColumns := spec.AddCheckbox("Omit Empty Columns", &spec.OmitEmptyColumns, &spec.Changed.OmitEmptyColumns, &spec.shown.OmitEmptyColumns)
+	anyErrorsFatal := spec.AddCheckbox("Any Errors Fatal", &spec.AnyErrorsFatal, &spec.Changed.AnyErrorsFatal, &spec.shown.AnyErrorsFatal)
 
 	spec.refresh = func() {
 		outputType.Refresh()
@@ -300,14 +308,15 @@ func CreateSpecView() *TSpec {
 	return spec
 }
 
-// AddCheckbox adds a checkbox for checked to the spec view, which sets changed
-// when the user changes it [changed is optional]
-func (spec *TSpec) AddCheckbox(title string, checked *bool, changed *bool) *tview.Checkbox {
+// AddCheckbox adds a checkbox for checked to the spec view. When the user
+// changes it, changed is set to whether checked differs from shown, the
+// shown spec's value [changed and shown are optional]
+func (spec *TSpec) AddCheckbox(title string, checked *bool, changed *bool, shown *bool) *tview.Checkbox {
 	onFocus := func() {}
 	onBlur := func() {}
 	onChange := func() {
 		if changed != nil && !spec.refreshing {
-			*changed = true
+			*changed = *checked != *shown
 		}
 	}
 

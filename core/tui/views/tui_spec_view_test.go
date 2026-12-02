@@ -79,3 +79,33 @@ func TestSpecViewShowsOutputNone(t *testing.T) {
 		t.Errorf("view shows output %q as %q, want none", spec.Output, shown)
 	}
 }
+
+// An option changed and changed back is the spec's again: it doesn't
+// override the task's spec (Any Errors Fatal off would set
+// max_fail_percentage to 100)
+func TestSpecViewChangedBack(t *testing.T) {
+	spec := CreateSpecView()
+	output := spec.View.GetItem(0).(*tview.TextView)
+	anyErrorsFatal := spec.View.GetItem(7).(*tview.Checkbox)
+	spec.ShowSpec(dao.Spec{Output: "text", AnyErrorsFatal: false, MaxFailPercentage: 30})
+
+	toggle := func(p tview.Primitive) {
+		p.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone), func(tview.Primitive) {})
+	}
+	toggle(anyErrorsFatal)
+	if !spec.Changed.AnyErrorsFatal {
+		t.Fatal("checking Any Errors Fatal isn't a change")
+	}
+	toggle(anyErrorsFatal)
+	// text, table, none, text
+	for range 3 {
+		output.GetInputCapture()(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
+	}
+
+	if spec.Changed != (TSpecOptions{}) {
+		t.Errorf("options changed back are still changed: %+v", spec.Changed)
+	}
+	if _, setRunFlags := spec.Flags(); *setRunFlags != (core.SetRunFlags{}) {
+		t.Errorf("options changed back set flags %+v", *setRunFlags)
+	}
+}
