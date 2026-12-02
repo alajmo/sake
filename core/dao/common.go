@@ -86,6 +86,7 @@ func EvaluateEnv(envList []string) ([]string, error) {
 
 			cmd := exec.Command("bash", "-c", kv[1])
 			cmd.Env = os.Environ()
+			core.DetachFromTerminal(cmd)
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				return envs, &core.ConfigEnvFailed{Name: kv[0], Err: string(out)}
@@ -295,6 +296,7 @@ func EvaluatePassword(password string) (string, error) {
 
 		cmd := exec.Command("bash", "-c", password)
 		cmd.Env = os.Environ()
+		core.DetachFromTerminal(cmd)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return "", &core.PasswordEvalFailed{Err: string(out)}

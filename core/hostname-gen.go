@@ -27,6 +27,7 @@ func EvaluateInventory(
 	cmd.Env = append(cmd.Env, userEnvs...)
 
 	cmd.Dir = filepath.Dir(context)
+	DetachFromTerminal(cmd)
 	out, err := cmd.CombinedOutput()
 
 	if err != nil {

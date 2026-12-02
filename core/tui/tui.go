@@ -27,6 +27,10 @@ func RunTui(config *dao.Config, options ConfigOptions, reload bool) {
 	err := config.ParseInventory([]string{})
 	core.CheckIfError(err)
 
+	// From here the TUI owns the terminal, so the commands that evaluate
+	// $(...) values and inventory scripts don't get it
+	core.NoTerminal = true
+
 	app := NewApp(config, options)
 
 	if reload {
