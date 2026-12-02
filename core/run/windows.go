@@ -13,8 +13,9 @@ import (
 func setOwnProcessGroup(cmd *exec.Cmd) {}
 
 // stopProcessGroup ends cmd, but not the processes it started
-func stopProcessGroup(cmd *exec.Cmd) {
+func stopProcessGroup(cmd *exec.Cmd, reaped <-chan struct{}) (wait func()) {
 	_ = cmd.Process.Kill()
+	return func() {}
 }
 
 func SSHToServer(server dao.Server, disableVerifyHost bool, knownHostFile string) error {

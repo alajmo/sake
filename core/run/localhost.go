@@ -31,27 +31,36 @@ type LocalhostClient struct {
 	Sessions []LocalSession
 }
 
-// ownGroupCmds are the running commands started in their own process group
+// ownGroupCmds are the running commands started in their own process group,
+// with a channel that's closed once each is reaped
 var ownGroupCmds = struct {
 	sync.Mutex
-	cmds    map[*exec.Cmd]bool
+	cmds    map[*exec.Cmd]chan struct{}
 	stopped bool // StopLocalCommands ran, as sake is quitting
-}{cmds: make(map[*exec.Cmd]bool)}
+}{cmds: make(map[*exec.Cmd]chan struct{})}
 
 // StopLocalCommands stops the running local commands that were started in
-// their own process group, with the processes they started. As sake is
-// quitting, no more such commands start after it.
+// their own process group, with the processes they started, and returns once
+// they're gone or killed. As sake is quitting, no more such commands start.
 func StopLocalCommands() {
 	ownGroupCmds.Lock()
-	defer ownGroupCmds.Unlock()
 	ownGroupCmds.stopped = true
-	for cmd := range ownGroupCmds.cmds {
-		stopProcessGroup(cmd)
+	var waits []func()
+	for cmd, reaped := range ownGroupCmds.cmds {
+		waits = append(waits, stopProcessGroup(cmd, reaped))
+	}
+	ownGroupCmds.Unlock()
+
+	// sake exits next, so wait for the SIGKILL of commands that don't end on
+	// SIGTERM
+	for _, wait := range waits {
+		wait()
 	}
 }
 
-// startOwnGroup starts cmd, in its own process group, unless sake is quitting
-func startOwnGroup(cmd *exec.Cmd) error {
+// startOwnGroup starts cmd, in its own process group, unless sake is quitting.
+// reaped is to be closed once cmd is waited for.
+func startOwnGroup(cmd *exec.Cmd, reaped chan struct{}) error {
 	ownGroupCmds.Lock()
 	defer ownGroupCmds.Unlock()
 	if ownGroupCmds.stopped {
@@ -62,7 +71,7 @@ func startOwnGroup(cmd *exec.Cmd) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	ownGroupCmds.cmds[cmd] = true
+	ownGroupCmds.cmds[cmd] = reaped
 	return nil
 }
 
@@ -75,6 +84,8 @@ type LocalSession struct {
 
 	// Forgets the command in the run's Canceler, once it's done
 	forgetCancel func()
+	// Closed once the command is waited for
+	reaped chan struct{}
 }
 
 func (c *LocalhostClient) Connect(dialer SSHDialFunc, _ bool, _ string, _ uint, mu *sync.Mutex) *ErrConnect {
@@ -144,15 +155,17 @@ func (c *LocalhostClient) Run(i int, env []string, workDir string, shell string,
 		return err
 	}
 
+	reaped := make(chan struct{})
+	c.Sessions[i].reaped = reaped
 	start := cmd.Start
 	if c.OwnProcessGroup {
-		start = func() error { return startOwnGroup(cmd) }
+		start = func() error { return startOwnGroup(cmd, reaped) }
 	}
 	var canceler *Canceler
 	if c.OwnProcessGroup {
 		canceler = c.Canceler
 	}
-	c.Sessions[i].forgetCancel, err = canceler.start(start, func() { stopProcessGroup(cmd) })
+	c.Sessions[i].forgetCancel, err = canceler.start(start, func() { stopProcessGroup(cmd, reaped) })
 	if err != nil {
 		return err
 	}
@@ -167,6 +180,7 @@ func (c *LocalhostClient) Wait(i int) error {
 	}
 	err := c.Sessions[i].cmd.Wait()
 	c.Sessions[i].running = false
+	close(c.Sessions[i].reaped)
 	c.Sessions[i].forgetCancel()
 
 	ownGroupCmds.Lock()

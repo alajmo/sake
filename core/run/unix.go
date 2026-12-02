@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/alajmo/sake/core/dao"
 	"golang.org/x/sys/unix"
@@ -129,11 +130,40 @@ func setOwnProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }
 
+// killGrace is how long a process group gets to end after SIGTERM, before it
+// gets SIGKILL
+var killGrace = 3 * time.Second
+
 // stopProcessGroup ends the process group of cmd, started with
-// setOwnProcessGroup
-func stopProcessGroup(cmd *exec.Cmd) {
+// setOwnProcessGroup: SIGTERM, and SIGKILL if it's still there after
+// killGrace. reaped is closed once cmd is waited for. It returns at once,
+// with a function that waits for the SIGKILL, or the group to end.
+func stopProcessGroup(cmd *exec.Cmd, reaped <-chan struct{}) (wait func()) {
 	pgid := cmd.Process.Pid
 	_ = syscall.Kill(-pgid, syscall.SIGTERM)
 	// A stopped process gets the signal once it continues
 	_ = syscall.Kill(-pgid, syscall.SIGCONT)
+
+	grace := killGrace
+	deadline := time.Now().Add(grace)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// Until cmd is reaped, it's in the group (as a zombie), so the group
+		// can't end before
+		select {
+		case <-reaped:
+		case <-time.After(grace):
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			return
+		}
+		for ; time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			// The group is gone
+			if syscall.Kill(-pgid, 0) != nil {
+				return
+			}
+		}
+		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	}()
+	return func() { <-done }
 }

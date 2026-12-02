@@ -79,10 +79,12 @@ func TestStopLocalCommands(t *testing.T) {
 	client, sleep := startSleeper(t, true)
 	t.Cleanup(resetStopLocalCommands)
 
-	StopLocalCommands()
-
+	// Like a run, which waits for its commands
 	done := make(chan error, 1)
 	go func() { done <- client.Wait(0) }()
+
+	StopLocalCommands()
+
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
@@ -169,5 +171,49 @@ func TestCancelerStopsLocalCommands(t *testing.T) {
 			_ = client.Wait(0)
 		}
 		t.Errorf("a command after Cancel gives %v, want ErrCanceled", err)
+	}
+}
+
+// A command that ignores SIGTERM gets SIGKILL after killGrace, when its run
+// is canceled and when sake quits
+func TestStopKillsCommandsIgnoringTerm(t *testing.T) {
+	previous := killGrace
+	killGrace = 200 * time.Millisecond
+	t.Cleanup(func() { killGrace = previous })
+
+	start := func(canceler *Canceler) *LocalhostClient {
+		t.Helper()
+		client := &LocalhostClient{Sessions: []LocalSession{{}}, OwnProcessGroup: true, Canceler: canceler}
+		// sleep inherits the ignored SIGTERM
+		if err := client.Run(0, nil, "", "sh -c", "trap '' TERM; sleep 30"); err != nil {
+			t.Fatal(err)
+		}
+		// Let sh set the trap
+		time.Sleep(100 * time.Millisecond)
+		return client
+	}
+	ended := func(client *LocalhostClient) bool {
+		done := make(chan error, 1)
+		go func() { done <- client.Wait(0) }()
+		select {
+		case <-done:
+			return true
+		case <-time.After(5 * time.Second):
+			return false
+		}
+	}
+
+	canceler := NewCanceler()
+	canceled := start(canceler)
+	canceler.Cancel()
+	if !ended(canceled) {
+		t.Error("a canceled command that ignores SIGTERM still runs")
+	}
+
+	t.Cleanup(resetStopLocalCommands)
+	quit := start(nil)
+	StopLocalCommands()
+	if !ended(quit) {
+		t.Error("a command that ignores SIGTERM still runs after StopLocalCommands")
 	}
 }
