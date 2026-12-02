@@ -5,6 +5,7 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
@@ -52,6 +53,9 @@ func RunTui(config *dao.Config, options ConfigOptions, reload bool) {
 	core.CheckIfError(err)
 }
 
+// exit exits sake, a variable for tests
+var exit = os.Exit
+
 // stopOnSignals stops app on a hangup or termination signal, also one that
 // comes while it starts. A second one stops the local commands and exits at
 // once. It returns a function that stops handling the signals.
@@ -89,8 +93,19 @@ func stopOnSignals(app *App) (stop func()) {
 		if !next() {
 			return
 		}
+		// Give the terminal back (the first stop may be waiting for the event
+		// loop), unless that takes too long
+		stopped := make(chan struct{})
+		go func() {
+			app.App.Stop()
+			close(stopped)
+		}()
+		select {
+		case <-stopped:
+		case <-time.After(time.Second):
+		}
 		run.StopLocalCommands()
-		os.Exit(1)
+		exit(1)
 	}()
 
 	return func() {

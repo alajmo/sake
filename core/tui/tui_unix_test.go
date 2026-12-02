@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -149,5 +150,56 @@ func TestStopOnSignalsIgnoresInterrupt(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		app.App.Stop()
 		t.Fatal("a hangup after an interrupt doesn't stop the TUI")
+	}
+}
+
+// finiScreen is a test screen that records being finalized, which gives the
+// terminal back
+type finiScreen struct {
+	tcell.SimulationScreen
+	fini atomic.Bool
+}
+
+func (s *finiScreen) Fini() {
+	s.fini.Store(true)
+	s.SimulationScreen.Fini()
+}
+
+// A second signal exits at once, after giving the terminal back, also while
+// the event loop is busy
+func TestSecondSignalGivesTerminalBack(t *testing.T) {
+	screen := &finiScreen{SimulationScreen: tcell.NewSimulationScreen("")}
+	app := &App{App: tview.NewApplication().SetScreen(screen).SetRoot(tview.NewBox(), true)}
+	t.Cleanup(stopOnSignals(app))
+
+	exited := make(chan bool, 1)
+	previous := exit
+	exit = func(int) { exited <- screen.fini.Load() }
+	t.Cleanup(func() { exit = previous })
+
+	started := make(chan bool)
+	var once sync.Once
+	app.App.SetAfterDrawFunc(func(tcell.Screen) { once.Do(func() { close(started) }) })
+	go func() { _ = app.App.Run() }()
+	<-started
+
+	// The event loop is busy, so the first signal's stop waits
+	busy := make(chan struct{})
+	t.Cleanup(func() { close(busy) })
+	go app.App.QueueUpdate(func() { <-busy })
+
+	for range 2 {
+		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	select {
+	case gaveBack := <-exited:
+		if !gaveBack {
+			t.Error("a second signal exits without giving the terminal back")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a second signal doesn't exit")
 	}
 }
