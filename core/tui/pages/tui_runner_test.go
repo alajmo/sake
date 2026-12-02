@@ -85,6 +85,11 @@ tasks:
       output: table
     cmd: echo hello
 
+  hidden:
+    spec:
+      output: none
+    cmd: echo 'secret token'
+
   fatal:
     tasks:
       - cmd: if [ "$S_NAME" = quiet ]; then exit 1; fi
@@ -559,5 +564,14 @@ func TestRunInViewCanceledWhileConnecting(t *testing.T) {
 	}
 	if shown := view.GetText(true); strings.Contains(shown, "Unreachable") {
 		t.Errorf("a canceled run lists unreachable hosts:\n%s", shown)
+	}
+}
+
+// A task with output none shows only errors, not its output
+func TestRunInViewOutputNone(t *testing.T) {
+	config := readRunnerTestConfig(t)
+	shown := runInTestView(t, config, "hidden", views.TSpec{})
+	if strings.Contains(shown, "secret token") || !strings.Contains(shown, "output isn't shown") {
+		t.Errorf("task with output none shows its output:\n%s", shown)
 	}
 }

@@ -50,11 +50,14 @@ type TSpecOptions struct {
 }
 
 // ViewOutput returns the output the TUI shows for a spec's output: a table
-// for the outputs `sake run` prints in a table, else text
+// for the outputs `sake run` prints in a table, none for none (only errors),
+// else text
 func ViewOutput(output string) string {
 	switch output {
-	case "table", "table-1", "table-2", "table-3", "table-4", "html", "markdown", "json", "csv", "none":
+	case "table", "table-1", "table-2", "table-3", "table-4", "html", "markdown", "json", "csv":
 		return "table"
+	case "none":
+		return "none"
 	default:
 		return "text"
 	}
@@ -180,12 +183,14 @@ func CreateSpecView() *TSpec {
 	spec.View = view
 
 	// Output type toggle (text/table)
-	outputType := &components.TToggleText{
+	outputType := &components.TToggleThree{
 		Value:    &spec.Output,
 		Option1:  "text",
 		Option2:  "table",
+		Option3:  "none",
 		Label1:   " Output: text ",
 		Label2:   " Output: table ",
+		Label3:   " Output: none ",
 		OnChange: func() { spec.Changed.Output = true },
 	}
 	outputType.Create()

@@ -68,3 +68,14 @@ func TestSpecViewShowsDefaultStrategy(t *testing.T) {
 		t.Errorf("view shows strategy %q as %q, want linear", spec.Strategy, shown)
 	}
 }
+
+// A spec with output none is shown as none
+func TestSpecViewShowsOutputNone(t *testing.T) {
+	spec := CreateSpecView()
+	output := spec.View.GetItem(0).(*tview.TextView)
+
+	spec.ShowSpec(dao.Spec{Output: "none"})
+	if shown := output.GetText(true); spec.Output != "none" || shown != " Output: none " {
+		t.Errorf("view shows output %q as %q, want none", spec.Output, shown)
+	}
+}

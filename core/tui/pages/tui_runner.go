@@ -118,6 +118,12 @@ func runInView(config *dao.Config, canceler *run.Canceler, task *dao.Task, serve
 	// width. It shows text or a table.
 	task.Theme.Text.HeaderFiller = ""
 	task.Spec.Output = views.ViewOutput(task.Spec.Output)
+	// Output none shows only errors: run as a table, which shows the commands
+	// that fail to start (core holds them back for none), without the cells
+	hideOutput := task.Spec.Output == "none"
+	if hideOutput {
+		task.Spec.Output = "table"
+	}
 
 	name := dao.SelectFirstNonEmpty(task.ID, task.Name)
 
@@ -207,7 +213,9 @@ func runInView(config *dao.Config, canceler *run.Canceler, task *dao.Task, serve
 		data = omitEmpty(data, task.Spec.OmitEmptyRows, task.Spec.OmitEmptyColumns)
 
 		// Format table output for TUI
-		if len(data.Headers) > 0 && len(data.Rows) > 0 {
+		if hideOutput {
+			_, _ = fmt.Fprintf(writer, "[yellow]The task's output is none, so its output isn't shown[-]\n")
+		} else if len(data.Headers) > 0 && len(data.Rows) > 0 {
 			writeTableOutput(writer, data)
 		}
 	} else {
