@@ -113,6 +113,11 @@ tasks:
   long:
     cmd: sleep 30 & echo $! > "$PID_FILE"; wait
 
+  slow-env:
+    env:
+      SLOW: $(sleep 30)
+    cmd: echo 'slow-env ran'
+
   reverse:
     spec:
       order: reverse_inventory
@@ -579,5 +584,34 @@ func TestRunInViewOutputNone(t *testing.T) {
 	shown = runInTestView(t, config, "fail", none)
 	if strings.Contains(shown, "before") || !strings.Contains(shown, "fail: exit status 3") {
 		t.Errorf("task with output none doesn't show its failed command:\n%s", shown)
+	}
+}
+
+// Canceling a run stops its $(...) evaluations
+func TestRunInViewCancelEvaluation(t *testing.T) {
+	config := readRunnerTestConfig(t)
+	task, err := config.GetTask("slow-env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := config.GetServer("local")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	canceler := run.NewCanceler()
+	time.AfterFunc(300*time.Millisecond, canceler.Cancel)
+	view := tview.NewTextView().SetDynamicColors(true)
+	done := make(chan error, 1)
+	go func() {
+		done <- runInView(&config, canceler, task, []dao.Server{*server}, misc.NewThreadSafeWriter(view), views.TSpec{})
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run goes on evaluating $(...) after Cancel")
+	}
+	if shown := view.GetText(true); strings.Contains(shown, "slow-env ran") {
+		t.Errorf("the canceled task runs:\n%s", shown)
 	}
 }

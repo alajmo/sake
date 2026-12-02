@@ -101,7 +101,7 @@ func runInView(config *dao.Config, canceler *run.Canceler, task *dao.Task, serve
 	}
 
 	// Evaluate config env
-	configEnv, err := dao.EvaluateEnv(config.Envs)
+	configEnv, err := dao.EvaluateEnvContext(canceler.Context(), config.Envs)
 	if err != nil {
 		_, _ = fmt.Fprintf(writer, "[red]Error evaluating config env: %s[-]\n", misc.Escape(err.Error()))
 		return err

@@ -50,6 +50,15 @@ func (c *Canceler) Cancel() {
 	}
 }
 
+// Context returns a context that Cancel cancels, for the run's $(...)
+// evaluations
+func (c *Canceler) Context() context.Context {
+	if c == nil {
+		return context.Background()
+	}
+	return c.ctx
+}
+
 // Canceled reports whether Cancel was called
 func (c *Canceler) Canceled() bool {
 	if c == nil {

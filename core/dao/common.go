@@ -1,10 +1,10 @@
 package dao
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
@@ -75,6 +75,12 @@ func ParseNodeEnv(node yaml.Node) []string {
 }
 
 func EvaluateEnv(envList []string) ([]string, error) {
+	return EvaluateEnvContext(context.Background(), envList)
+}
+
+// EvaluateEnvContext is EvaluateEnv, whose $(...) commands canceling ctx
+// stops
+func EvaluateEnvContext(ctx context.Context, envList []string) ([]string, error) {
 	var envs []string
 
 	for _, arg := range envList {
@@ -84,10 +90,9 @@ func EvaluateEnv(envList []string) ([]string, error) {
 			kv[1] = strings.TrimPrefix(kv[1], "$(")
 			kv[1] = strings.TrimSuffix(kv[1], ")")
 
-			cmd := exec.Command("bash", "-c", kv[1])
+			cmd := core.CommandContext(ctx, "bash", "-c", kv[1])
 			cmd.Env = os.Environ()
-			core.DetachFromTerminal(cmd)
-			out, err := cmd.CombinedOutput()
+			out, err := core.CombinedOutput(cmd)
 			if err != nil {
 				return envs, &core.ConfigEnvFailed{Name: kv[0], Err: string(out)}
 			}
@@ -289,15 +294,16 @@ func CheckIsScalarNode(node yaml.Node) error {
 	return nil
 }
 
-func EvaluatePassword(password string) (string, error) {
+// EvaluatePasswordContext evaluates password, if it's a $(...) command, whose
+// command canceling ctx stops
+func EvaluatePasswordContext(ctx context.Context, password string) (string, error) {
 	if strings.HasPrefix(password, "$(") && strings.HasSuffix(password, ")") {
 		password = strings.TrimPrefix(password, "$(")
 		password = strings.TrimSuffix(password, ")")
 
-		cmd := exec.Command("bash", "-c", password)
+		cmd := core.CommandContext(ctx, "bash", "-c", password)
 		cmd.Env = os.Environ()
-		core.DetachFromTerminal(cmd)
-		out, err := cmd.CombinedOutput()
+		out, err := core.CombinedOutput(cmd)
 		if err != nil {
 			return "", &core.PasswordEvalFailed{Err: string(out)}
 		}

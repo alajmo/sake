@@ -2,6 +2,7 @@ package run
 
 import (
 	"bufio"
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -459,8 +460,8 @@ func GetSSHAgentSigners() ([]ssh.Signer, error) {
 	return []ssh.Signer{}, nil
 }
 
-func GetPasswordAuth(server dao.Server) (ssh.AuthMethod, error) {
-	password, err := dao.EvaluatePassword(*server.Password)
+func GetPasswordAuth(ctx context.Context, server dao.Server) (ssh.AuthMethod, error) {
+	password, err := dao.EvaluatePasswordContext(ctx, *server.Password)
 	if err != nil {
 		return nil, err
 	}
@@ -469,7 +470,7 @@ func GetPasswordAuth(server dao.Server) (ssh.AuthMethod, error) {
 }
 
 // Password protected key
-func GetPasswordIdentitySigner(server dao.Server) (ssh.Signer, error) {
+func GetPasswordIdentitySigner(ctx context.Context, server dao.Server) (ssh.Signer, error) {
 	var signer ssh.Signer
 
 	data, err := os.ReadFile(*server.IdentityFile)
@@ -478,7 +479,7 @@ func GetPasswordIdentitySigner(server dao.Server) (ssh.Signer, error) {
 	}
 
 	var pass *string
-	pw, err := dao.EvaluatePassword(*server.Password)
+	pw, err := dao.EvaluatePasswordContext(ctx, *server.Password)
 	pass = &pw
 	if err != nil {
 		return nil, err

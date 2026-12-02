@@ -3,6 +3,7 @@ package run
 import (
 	"errors"
 	"fmt"
+	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
 	"io"
 	"io/fs"
@@ -42,7 +43,10 @@ var ownGroupCmds = struct {
 // StopLocalCommands stops the running local commands that were started in
 // their own process group, with the processes they started, and returns once
 // they're gone or killed. As sake is quitting, no more such commands start.
+// It also stops the commands evaluating $(...) values without the terminal.
 func StopLocalCommands() {
+	core.StopCommands()
+
 	ownGroupCmds.Lock()
 	ownGroupCmds.stopped = true
 	var waits []func()

@@ -3,6 +3,7 @@ package run
 import (
 	"bufio"
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -454,7 +455,7 @@ func (run *Run) SetClients(
 	skipRemote := make(map[string]bool)
 	passphraseErrs := make(map[string]error)
 	for _, server := range run.Servers {
-		err := populateSigners(server, &signers, run.NoPrompt)
+		err := populateSigners(run.Canceler.Context(), server, &signers, run.NoPrompt)
 		var passErr *PassphraseError
 		if errors.As(err, &passErr) {
 			// A local server doesn't use the key
@@ -914,7 +915,7 @@ func (run *Run) ParseTask(
 			run.Task.Tasks[j].Local = runFlags.Local
 		}
 
-		envs, err := dao.ParseTaskEnv(run.Task.Tasks[j].Envs, userArgs, run.Task.Envs, configEnv)
+		envs, err := dao.ParseTaskEnvContext(run.Canceler.Context(), run.Task.Tasks[j].Envs, userArgs, run.Task.Envs, configEnv)
 		if err != nil {
 			return err
 		}
@@ -1000,7 +1001,7 @@ func getWorkDir(runsLocally bool, cmd dao.TaskCmd, server dao.Server) string {
 	return dao.SelectFirstNonEmpty(cmd.RemoteDir, server.RemoteDir)
 }
 
-func populateSigners(server dao.Server, signers *Signers, noPrompt bool) error {
+func populateSigners(ctx context.Context, server dao.Server, signers *Signers, noPrompt bool) error {
 	// If no identity or password provided, return
 	if server.IdentityFile == nil && server.Password == nil {
 		return nil
@@ -1036,7 +1037,7 @@ func populateSigners(server dao.Server, signers *Signers, noPrompt bool) error {
 
 	// If only password provided -> assume password login
 	if server.IdentityFile == nil && server.Password != nil {
-		passAuthMethod, err := GetPasswordAuth(server)
+		passAuthMethod, err := GetPasswordAuth(ctx, server)
 		if err != nil {
 			return err
 		}
@@ -1044,7 +1045,7 @@ func populateSigners(server dao.Server, signers *Signers, noPrompt bool) error {
 		return nil
 	} else if server.Password != nil {
 		// If identity key + password -> assume password protected, populate and return
-		signer, err := GetPasswordIdentitySigner(server)
+		signer, err := GetPasswordIdentitySigner(ctx, server)
 		if err != nil {
 			return err
 		}

@@ -1,6 +1,7 @@
 package dao
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -22,7 +23,7 @@ func TestEvaluateNoTerminal(t *testing.T) {
 		t.Errorf("env value runs in %v, want its own session", envs)
 	}
 
-	password, err := EvaluatePassword(inSession)
+	password, err := EvaluatePasswordContext(context.Background(), inSession)
 	if err != nil {
 		t.Fatal(err)
 	}
