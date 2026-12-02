@@ -138,6 +138,15 @@ func runInView(config *dao.Config, canceler *run.Canceler, task *dao.Task, serve
 		return err
 	}
 
+	// A task with NO_COLOR is shown without colors, as `sake run` does. Not
+	// with run.CheckTaskNoColor, which turns them off for the whole TUI.
+	noColor := slices.ContainsFunc(task.Envs, func(env string) bool {
+		return strings.Split(env, "=")[0] == "NO_COLOR"
+	})
+	if noColor {
+		output.WithoutColors()
+	}
+
 	// The output view isn't a terminal: don't pad headers to the terminal's
 	// width. It shows text or a table.
 	task.Theme.Text.HeaderFiller = ""
@@ -226,7 +235,7 @@ func runInView(config *dao.Config, canceler *run.Canceler, task *dao.Task, serve
 		} else {
 			data = omitEmpty(data, task.Spec.OmitEmptyRows, task.Spec.OmitEmptyColumns)
 			if len(data.Headers) > 0 && len(data.Rows) > 0 {
-				writeTableOutput(writer, data)
+				writeTableOutput(writer, data, noColor)
 			}
 		}
 	} else {
@@ -322,7 +331,7 @@ func omitEmpty(data dao.TableOutput, rows bool, columns bool) dao.TableOutput {
 }
 
 // writeTableOutput formats table data for TUI display
-func writeTableOutput(writer io.Writer, data dao.TableOutput) {
+func writeTableOutput(writer io.Writer, data dao.TableOutput, noColor bool) {
 	// Calculate column widths, in screen columns of the text shown, as
 	// cellLine pads
 	colWidths := make([]int, len(data.Headers))
@@ -361,6 +370,9 @@ func writeTableOutput(writer io.Writer, data dao.TableOutput) {
 	// The separator and the rows are command output, escape them after padding,
 	// so widths are measured on the text that's shown
 	rows := misc.NewEscapeWriter(writer)
+	if noColor {
+		rows.WithoutColors()
+	}
 
 	// Print separator
 	for i := range data.Headers {

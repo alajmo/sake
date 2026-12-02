@@ -145,3 +145,18 @@ func TestDrawerWithBlockedDraw(t *testing.T) {
 		}
 	}
 }
+
+// Without colors, ANSI escape sequences are left out, split anywhere, and
+// text that looks like a tag is still shown as is
+func TestEscapeWriterWithoutColors(t *testing.T) {
+	in := "\x1b[31m[red]\x1b[0m done \x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\\n"
+	for i := 0; i <= len(in); i++ {
+		view := tview.NewTextView().SetDynamicColors(true)
+		writer := NewEscapeWriter(tview.ANSIWriter(view)).WithoutColors()
+		_, _ = writer.Write([]byte(in[:i]))
+		_, _ = writer.Write([]byte(in[i:]))
+		if shown, tagged := view.GetText(true), view.GetText(false); shown != "[red] done link\n" || tagged != "[red[] done link\n" {
+			t.Fatalf("split at %d is shown as %q (%q), want [red] done link, without tags", i, shown, tagged)
+		}
+	}
+}

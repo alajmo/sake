@@ -73,6 +73,14 @@ tasks:
       confirm: true
     cmd: echo 'confirmed task ran'; exit 1
 
+  colored:
+    cmd: printf '\033[31mcolored output\033[0m\n'
+
+  no-color:
+    env:
+      NO_COLOR: 1
+    cmd: printf '\033[31mcolored output\033[0m\n'
+
   attached:
     attach: true
     cmd: echo 'attached task ran'
@@ -403,7 +411,7 @@ func TestWriteTableOutputColors(t *testing.T) {
 		},
 	}
 	view := tview.NewTextView().SetDynamicColors(true)
-	writeTableOutput(misc.NewThreadSafeWriter(view), data)
+	writeTableOutput(misc.NewThreadSafeWriter(view), data, false)
 
 	lines := strings.Split(view.GetText(true), "\n")
 	column := strings.Index(lines[2], " x ")
@@ -434,7 +442,7 @@ func TestWriteTableOutputWidths(t *testing.T) {
 		},
 	}
 	view := tview.NewTextView().SetDynamicColors(true)
-	writeTableOutput(misc.NewThreadSafeWriter(view), data)
+	writeTableOutput(misc.NewThreadSafeWriter(view), data, false)
 
 	lines := strings.Split(view.GetText(true), "\n")
 	// The screen column where value starts in line
@@ -667,5 +675,40 @@ func TestRunInViewRefusesBeforeEnv(t *testing.T) {
 	}
 	if _, err := os.Stat(mark); err == nil {
 		t.Error("a refused task's $(...) env runs")
+	}
+}
+
+// A task with NO_COLOR is shown without colors, in text and table output
+func TestRunInViewNoColor(t *testing.T) {
+	config := readRunnerTestConfig(t)
+
+	// The line of the command's output, with the view's tags
+	outputLine := func(name, output string) string {
+		task, err := config.GetTask(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server, err := config.GetServer("local")
+		if err != nil {
+			t.Fatal(err)
+		}
+		view := tview.NewTextView().SetDynamicColors(true)
+		_ = runInView(&config, nil, task, []dao.Server{*server}, misc.NewThreadSafeWriter(view), withOutput(output))
+		for _, line := range strings.Split(view.GetText(false), "\n") {
+			if strings.Contains(line, "colored output") {
+				return line
+			}
+		}
+		t.Fatalf("%s doesn't show its output:\n%s", name, view.GetText(true))
+		return ""
+	}
+
+	for _, output := range []string{"text", "table"} {
+		if line := outputLine("colored", output); !strings.Contains(line, "[") {
+			t.Errorf("output %s: colored output has no colors: %q", output, line)
+		}
+		if line := outputLine("no-color", output); strings.Contains(line, "[") {
+			t.Errorf("output %s: a task with NO_COLOR is shown with colors: %q", output, line)
+		}
 	}
 }

@@ -120,11 +120,21 @@ type EscapeWriter struct {
 	tag     int
 	buf     []byte
 	partial []byte // The start of a character split across writes
+
+	// Leaves out ANSI escape sequences, so the view shows no colors
+	noColor bool
 }
 
 // NewEscapeWriter returns an EscapeWriter that writes to writer
 func NewEscapeWriter(writer io.Writer) *EscapeWriter {
 	return &EscapeWriter{writer: writer}
+}
+
+// WithoutColors makes w leave out ANSI escape sequences, so that the view
+// shows the output without colors, for a task with NO_COLOR
+func (w *EscapeWriter) WithoutColors() *EscapeWriter {
+	w.noColor = true
+	return w
 }
 
 // Escape escapes s like EscapeWriter, for text written to the view in one go
@@ -170,8 +180,11 @@ func (w *EscapeWriter) Write(p []byte) (int, error) {
 		if r == ']' && w.ansi == ansiText && w.tag == tagPending {
 			w.buf = append(w.buf, '[')
 		}
+		inEscape := w.ansi != ansiText || r == '\x1b'
 		w.step(r)
-		w.buf = append(w.buf, data[i:i+size]...)
+		if !w.noColor || !inEscape {
+			w.buf = append(w.buf, data[i:i+size]...)
+		}
 		i += size
 	}
 
