@@ -382,24 +382,10 @@ func cutToWidth(s string, width int) (string, int) {
 	return b.String() + suffix, n + len(suffix)
 }
 
+// splitLines returns the lines of s, without the newline that ends the last
+// one, and one empty line for an empty s
 func splitLines(s string) []string {
-	if s == "" {
-		return []string{""}
-	}
-	var lines []string
-	current := ""
-	for _, r := range s {
-		if r == '\n' {
-			lines = append(lines, current)
-			current = ""
-		} else {
-			current += string(r)
-		}
-	}
-	if current != "" || len(lines) == 0 {
-		lines = append(lines, current)
-	}
-	return lines
+	return strings.Split(strings.TrimSuffix(s, "\n"), "\n")
 }
 
 func repeatChar(c rune, n int) string {

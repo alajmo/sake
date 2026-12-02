@@ -482,3 +482,32 @@ func TestRunTasksInViewCancel(t *testing.T) {
 		t.Errorf("the run isn't canceled, or the task after it runs:\n%s", shown)
 	}
 }
+
+// splitLines gives the lines of a cell, and is quick for a long one
+func TestSplitLines(t *testing.T) {
+	for s, want := range map[string][]string{
+		"":         {""},
+		"\n":       {""},
+		"a":        {"a"},
+		"a\n":      {"a"},
+		"a\nb":     {"a", "b"},
+		"a\n\nb\n": {"a", "", "b"},
+		"a\n\n":    {"a", ""},
+	} {
+		if got := splitLines(s); !slices.Equal(got, want) {
+			t.Errorf("splitLines(%q) is %q, want %q", s, got, want)
+		}
+	}
+
+	// 1 MB on one line, such as minified JSON
+	done := make(chan bool)
+	go func() {
+		splitLines(strings.Repeat("x", 1<<20))
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("splitLines takes more than 5 s for a 1 MB line")
+	}
+}
