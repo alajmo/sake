@@ -692,9 +692,15 @@ func (s *TServer) sshServer(serverName string) {
 		return
 	}
 
+	target, err := sshTarget(*server, misc.Config)
+	if err != nil {
+		components.OpenErrorModal("ssh-error-modal", fmt.Errorf("ssh %s failed: %w", server.Host, err), "SSH Error")
+		return
+	}
+
 	var sshErr error
 	misc.App.Suspend(func() {
-		args, err := sshArgs(*server, misc.Config)
+		args, err := sshArgs(target, misc.Config)
 		if err != nil {
 			sshErr = err
 			return
@@ -726,6 +732,21 @@ func sshFailed(err error) error {
 		return nil
 	}
 	return err
+}
+
+// sshTarget returns server as `sake ssh` connects to it, with the values of the
+// SSH config (its host name, user, port, proxy jumps and identity file)
+func sshTarget(server dao.Server, config *dao.Config) (dao.Server, error) {
+	server.Bastions = slices.Clone(server.Bastions)
+	servers := []dao.Server{server}
+	errConnects, err := run.ParseServers(config.SSHConfigFile, &servers, &core.RunFlags{}, "inventory")
+	if err != nil {
+		return server, err
+	}
+	if len(errConnects) > 0 {
+		return server, &errConnects[0]
+	}
+	return servers[0], nil
 }
 
 // sshArgs returns the arguments of the ssh command that connects to server

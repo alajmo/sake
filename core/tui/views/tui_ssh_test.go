@@ -3,6 +3,7 @@ package views
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -61,5 +62,32 @@ func TestSSHFailed(t *testing.T) {
 		if err := sshFailed(tt.cmd.Run()); (err != nil) != tt.failed {
 			t.Errorf("%v gives %v, want failed %v", tt.cmd.Args, err, tt.failed)
 		}
+	}
+}
+
+// SSH from the TUI uses the SSH config's host name, user and port, as
+// `sake ssh` does
+func TestSSHTargetUsesSSHConfig(t *testing.T) {
+	t.Setenv("SAKE_KNOWN_HOSTS_FILE", "")
+	if err := os.Unsetenv("SAKE_KNOWN_HOSTS_FILE"); err != nil {
+		t.Fatal(err)
+	}
+	sshConfig := filepath.Join(t.TempDir(), "ssh_config")
+	if err := os.WriteFile(sshConfig, []byte("Host web\n  HostName 10.0.0.7\n  User deploy\n  Port 2200\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	config := &dao.Config{SSHConfigFile: &sshConfig, KnownHostsFile: "/config/known_hosts"}
+
+	target, err := sshTarget(dao.Server{Name: "web", Host: "web", User: "samir", Port: 22}, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, err := sshArgs(target, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"-o", "UserKnownHostsFile=/config/known_hosts", "-p", "2200", "deploy@10.0.0.7"}
+	if !slices.Equal(args, want) {
+		t.Errorf("ssh args are %q, want %q", args, want)
 	}
 }
