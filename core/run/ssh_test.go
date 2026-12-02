@@ -62,7 +62,14 @@ func startAgent(t *testing.T, keys ...ed25519.PrivateKey) {
 		}
 	}
 
-	sock := filepath.Join(t.TempDir(), "agent.sock")
+	// Unix socket paths are short (104 bytes on macOS), which t.TempDir()'s
+	// path can be longer than
+	dir, err := os.MkdirTemp("", "sake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "agent.sock")
 	listener, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
