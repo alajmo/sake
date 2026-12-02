@@ -117,3 +117,37 @@ func TestReloadsInTurn(t *testing.T) {
 		t.Errorf("the TUI doesn't show the newest config: %v", err)
 	}
 }
+
+// An interrupt (Ctrl-C while the TUI is suspended for ssh or the editor)
+// doesn't stop the TUI, a hangup does
+func TestStopOnSignalsIgnoresInterrupt(t *testing.T) {
+	screen := tcell.NewSimulationScreen("")
+	app := &App{App: tview.NewApplication().SetScreen(screen).SetRoot(tview.NewBox(), true)}
+	t.Cleanup(stopOnSignals(app))
+
+	started := make(chan bool)
+	var once sync.Once
+	app.App.SetAfterDrawFunc(func(tcell.Screen) { once.Do(func() { close(started) }) })
+	done := make(chan error, 1)
+	go func() { done <- app.App.Run() }()
+	<-started
+
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+		t.Fatal("an interrupt stops the TUI")
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		app.App.Stop()
+		t.Fatal("a hangup after an interrupt doesn't stop the TUI")
+	}
+}

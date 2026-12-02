@@ -48,29 +48,45 @@ func RunTui(config *dao.Config, options ConfigOptions, reload bool) {
 	core.CheckIfError(err)
 }
 
-// stopOnSignals stops app on a hangup, termination or interrupt signal, also
-// one that comes while it starts. A second signal stops the local commands
-// and exits at once. It returns a function that stops handling the signals.
+// stopOnSignals stops app on a hangup or termination signal, also one that
+// comes while it starts. A second one stops the local commands and exits at
+// once. It returns a function that stops handling the signals.
+//
+// An interrupt (SIGINT) is caught and dropped: the TUI's raw terminal doesn't
+// send it, so it's Ctrl-C while the TUI is suspended for ssh or the editor,
+// which is theirs. (Caught, not ignored, as they'd inherit an ignored signal.)
 func stopOnSignals(app *App) (stop func()) {
 	signals := make(chan os.Signal, 2)
 	signal.Notify(signals, syscall.SIGHUP, syscall.SIGTERM, os.Interrupt)
 	done := make(chan struct{})
 
+	// next waits for a hangup or termination signal, and is false once stop
+	// is called
+	next := func() bool {
+		for {
+			select {
+			case sig := <-signals:
+				if sig != os.Interrupt {
+					return true
+				}
+			case <-done:
+				return false
+			}
+		}
+	}
+
 	go func() {
-		select {
-		case <-signals:
-		case <-done:
+		if !next() {
 			return
 		}
 		// Queued, so that it stops the app once it runs, if it doesn't yet
 		go app.App.QueueUpdate(app.App.Stop)
 
-		select {
-		case <-signals:
-			run.StopLocalCommands()
-			os.Exit(1)
-		case <-done:
+		if !next() {
+			return
 		}
+		run.StopLocalCommands()
+		os.Exit(1)
 	}()
 
 	return func() {
