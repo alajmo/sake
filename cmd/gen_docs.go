@@ -30,6 +30,7 @@ func genDocsCmd(longAppDesc string) *cobra.Command {
 				listCmd(&config, &configErr),
 				describeCmd(&config, &configErr),
 				sshCmd(&config, &configErr),
+				tuiCmd(&config, &configErr),
 				genCmd(),
 			)
 			core.CheckIfError(err)

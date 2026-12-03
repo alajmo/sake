@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -22,12 +21,12 @@ func EvaluateInventory(
 	shellProgram := args[0]
 	shellFlag := append(args[1:], input)
 
-	cmd := exec.Command(shellProgram, shellFlag...)
+	cmd := Command(shellProgram, shellFlag...)
 	cmd.Env = append(os.Environ(), serverEnvs...)
 	cmd.Env = append(cmd.Env, userEnvs...)
 
 	cmd.Dir = filepath.Dir(context)
-	out, err := cmd.CombinedOutput()
+	out, err := CombinedOutput(cmd)
 
 	if err != nil {
 		return []string{}, &InventoryEvalFailed{Err: string(out)}

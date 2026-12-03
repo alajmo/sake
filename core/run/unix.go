@@ -9,6 +9,9 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"syscall"
+	"time"
 
 	"github.com/alajmo/sake/core/dao"
 	"golang.org/x/sys/unix"
@@ -117,4 +120,56 @@ func ExecTTY(cmd string, envs []string, workDir string) error {
 	userEnv = append(userEnv, envs...)
 
 	return unix.Exec(execBin, []string{shell, "-c", cmd}, userEnv)
+}
+
+// setOwnProcessGroup makes cmd start in its own process group, which
+// stopProcessGroup stops, with the processes cmd starts. It's also a new
+// session, without a terminal: a command in another process group that reads
+// sake's terminal would be stopped (SIGTTIN), so the run would never end. A
+// command that asks for input on the terminal, such as sudo, fails instead.
+func setOwnProcessGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+}
+
+// killGrace is how long (a time.Duration) a process group gets to end after
+// SIGTERM, before it gets SIGKILL. It's atomic, as tests change it while
+// stops of earlier tests may still read it.
+var killGrace atomic.Int64
+
+func init() {
+	killGrace.Store(int64(3 * time.Second))
+}
+
+// stopProcessGroup ends the process group of cmd, started with
+// setOwnProcessGroup: SIGTERM, and SIGKILL if it's still there after
+// killGrace. reaped is closed once cmd is waited for. It returns at once,
+// with a function that waits for the SIGKILL, or the group to end.
+func stopProcessGroup(cmd *exec.Cmd, reaped <-chan struct{}) (wait func()) {
+	pgid := cmd.Process.Pid
+	_ = syscall.Kill(-pgid, syscall.SIGTERM)
+	// A stopped process gets the signal once it continues
+	_ = syscall.Kill(-pgid, syscall.SIGCONT)
+
+	grace := time.Duration(killGrace.Load())
+	deadline := time.Now().Add(grace)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// Until cmd is reaped, it's in the group (as a zombie), so the group
+		// can't end before
+		select {
+		case <-reaped:
+		case <-time.After(grace):
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			return
+		}
+		for ; time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			// The group is gone
+			if syscall.Kill(-pgid, 0) != nil {
+				return
+			}
+		}
+		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	}()
+	return func() { <-done }
 }

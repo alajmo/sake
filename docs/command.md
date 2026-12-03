@@ -667,6 +667,49 @@ ssh <server> [flags]
   -h, --help                   help for ssh
 ```
 
+## tui
+
+Open interactive TUI
+
+### Synopsis
+
+Open an interactive terminal user interface for browsing servers, tasks, and executing commands.
+
+Tasks run with their own spec. The options view (Ctrl-o) shows the spec of
+the first selected task, and the options you change in it apply to every task
+you run, as flags do with `sake run`. A run takes the selected tasks and
+servers that the filters show, runs the tasks in the order you selected them,
+and stops at the first task that fails, as `sake run` does. Ctrl-g cancels a
+run: its local commands stop, and its SSH connections close, which stops a
+remote command once it notices.
+
+Runs don't ask questions: a server with an unknown host key, or an identity
+file that needs a passphrase, is unreachable. Add the key to ssh-agent, or run
+a task on the server with `sake run` first. Tasks that use tty, or ask
+before running (step, confirm), can't run in the TUI, and it doesn't attach to
+a server after a task with attach.
+
+```
+tui [flags]
+```
+
+### Examples
+
+```
+  # Open TUI
+  sake tui
+
+  # Open TUI with auto-reload on config changes
+  sake tui --reload
+```
+
+### Options
+
+```
+  -h, --help     help for tui
+      --reload   auto-reload on config file changes
+```
+
 ## gen
 
 Generate man page

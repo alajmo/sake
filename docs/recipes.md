@@ -134,7 +134,7 @@ ssh-tunnel:
 Then run:
 
 ```bash
-$ sake run ssh-tunnel --server <server> LOCAL=8000 REMOTE=LOCAL=8000
+$ sake run ssh-tunnel --server <server> LOCAL=8000 REMOTE=8000
 ```
 
 ## Attach to a Docker Container on a Remote Server

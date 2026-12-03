@@ -20,7 +20,7 @@ go tool pprof -http="localhost:8000" ./benchmarks/goroutine.prof
 
 ## Unit Tests
 
-To run unit tests run `make unit-test`.
+To run unit tests run `make test-unit`.
 
 ## Integration
 
@@ -33,7 +33,7 @@ make mock-ssh
 Then afterward run the tests:
 
 ```bash
-make integration-test
+make test-integration
 ```
 
 To update the `golden` files run:

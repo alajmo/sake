@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -24,7 +23,9 @@ import (
 	"github.com/alajmo/sake/core/print"
 )
 
-func (run *Run) Text(dryRun bool) (dao.ReportData, error) {
+// Text runs the task and writes the output of its commands to stdout and
+// stderr: os.Stdout and os.Stderr for the CLI, the output view for the TUI.
+func (run *Run) Text(dryRun bool, stdout io.Writer, stderr io.Writer) (dao.ReportData, error) {
 	task := run.Task
 	servers := run.Servers
 	uServers := run.UnreachableServers
@@ -60,11 +61,11 @@ func (run *Run) Text(dryRun bool) (dao.ReportData, error) {
 	var err error
 	switch task.Spec.Strategy {
 	case "free":
-		err = run.freeText(prefixMaxLen, reportData, dryRun)
+		err = run.freeText(prefixMaxLen, reportData, dryRun, stdout, stderr)
 	case "host_pinned":
-		err = run.hostPinnedText(prefixMaxLen, reportData, dryRun)
+		err = run.hostPinnedText(prefixMaxLen, reportData, dryRun, stdout, stderr)
 	default: // linear
-		err = run.linearText(prefixMaxLen, reportData, dryRun)
+		err = run.linearText(prefixMaxLen, reportData, dryRun, stdout, stderr)
 	}
 
 	reportData.Status = make(map[dao.TaskStatus]int, 5)
@@ -105,6 +106,8 @@ func (run *Run) freeText(
 	prefixMaxLen int,
 	reportData dao.ReportData,
 	dryRun bool,
+	stdout io.Writer,
+	stderr io.Writer,
 ) error {
 	serverLen := len(run.Servers)
 	taskLen := len(run.Task.Tasks)
@@ -184,7 +187,7 @@ func (run *Run) freeText(
 					}
 				}
 
-				err := run.textWork(r, r.j, register, prefixMaxLen, reportData, dryRun, batch)
+				err := run.textWork(r, r.j, register, prefixMaxLen, reportData, dryRun, batch, stdout, stderr)
 				<-waitChan
 				if err != nil {
 					errCh <- err
@@ -211,6 +214,8 @@ func (run *Run) linearText(
 	prefixMaxLen int,
 	reportData dao.ReportData,
 	dryRun bool,
+	stdout io.Writer,
+	stderr io.Writer,
 ) error {
 	serverLen := len(run.Servers)
 	taskLen := len(run.Task.Tasks)
@@ -258,13 +263,13 @@ func (run *Run) linearText(
 
 		if run.Task.Theme.Text.Header != "" {
 			if t > 0 {
-				fmt.Println()
+				_, _ = fmt.Fprintln(stdout)
 			}
-			err := printTaskHeader(t, taskLen, run.Task.Tasks[t].Name, run.Task.Tasks[t].Desc, run.Task.Theme.Text)
+			err := printTaskHeader(t, taskLen, run.Task.Tasks[t].Name, run.Task.Tasks[t].Desc, run.Task.Theme.Text, stdout)
 			if err != nil {
 				return err
 			}
-			fmt.Println()
+			_, _ = fmt.Fprintln(stdout)
 		}
 
 		// Per batch
@@ -315,7 +320,7 @@ func (run *Run) linearText(
 				) {
 					defer wg.Done()
 
-					err := run.textWork(r, 0, register, prefixMaxLen, reportData, dryRun, batch)
+					err := run.textWork(r, 0, register, prefixMaxLen, reportData, dryRun, batch, stdout, stderr)
 					<-waitChan
 					if err != nil {
 						errCh <- err
@@ -359,6 +364,8 @@ func (run *Run) hostPinnedText(
 	prefixMaxLen int,
 	reportData dao.ReportData,
 	dryRun bool,
+	stdout io.Writer,
+	stderr io.Writer,
 ) error {
 	serverLen := len(run.Servers)
 	taskLen := len(run.Task.Tasks)
@@ -442,9 +449,9 @@ func (run *Run) hostPinnedText(
 					}
 
 					if run.Task.Theme.Text.Header != "" && batch == 1 {
-						fmt.Println()
-						err := printTaskHeader(i, taskLen, j.Cmd.Name, j.Cmd.Desc, run.Task.Theme.Text)
-						fmt.Println()
+						_, _ = fmt.Fprintln(stdout)
+						err := printTaskHeader(i, taskLen, j.Cmd.Name, j.Cmd.Desc, run.Task.Theme.Text, stdout)
+						_, _ = fmt.Fprintln(stdout)
 						if err != nil {
 							<-waitChan
 							errCh <- err
@@ -453,7 +460,7 @@ func (run *Run) hostPinnedText(
 						}
 					}
 
-					err := run.textWork(j, 0, register[j.Server.Name], prefixMaxLen, reportData, dryRun, batch)
+					err := run.textWork(j, 0, register[j.Server.Name], prefixMaxLen, reportData, dryRun, batch, stdout, stderr)
 					<-waitChan
 					if err != nil {
 						errCh <- err
@@ -486,14 +493,18 @@ func (run *Run) textWork(
 	reportData dao.ReportData,
 	dryRun bool,
 	batch int,
+	stdout io.Writer,
+	stderr io.Writer,
 ) error {
 	numTasks := len(r.Task.Tasks)
 
 	var registerEnvs []string
+	run.registerMu.Lock()
 	for k, v := range register {
 		envStdout := fmt.Sprintf("%v=%v", k, v)
 		registerEnvs = append(registerEnvs, envStdout)
 	}
+	run.registerMu.Unlock()
 	combinedEnvs := dao.MergeEnvs(r.Cmd.Envs, r.Server.Envs, registerEnvs)
 	var client Client
 	if r.Cmd.Local || r.Server.Local {
@@ -528,7 +539,7 @@ func (run *Run) textWork(
 
 	start := time.Now()
 	var wg sync.WaitGroup
-	out, stdout, stderr, err := runTextCmd(si, t, prefix, r.Cmd.Register, &wg)
+	out, stdoutStr, stderrStr, err := runTextCmd(si, t, prefix, r.Cmd.Register, &wg, stdout, stderr)
 	reportData.Tasks[r.i].Rows[r.j].Duration = time.Since(start)
 
 	// Add exit code to reportData
@@ -550,9 +561,10 @@ func (run *Run) textWork(
 
 	// TODO: Add skipped env variable
 	if r.Cmd.Register != "" {
+		run.registerMu.Lock()
 		register[r.Cmd.Register] = strings.TrimSuffix(out, "\n")
-		register[r.Cmd.Register+"_stdout"] = stdout
-		register[r.Cmd.Register+"_stderr"] = stderr
+		register[r.Cmd.Register+"_stdout"] = stdoutStr
+		register[r.Cmd.Register+"_stderr"] = stderrStr
 		register[r.Cmd.Register+"_rc"] = fmt.Sprint(reportData.Tasks[t.rIndex].Rows[r.j].ReturnCode)
 		if err != nil {
 			register[r.Cmd.Register+"_failed"] = "true"
@@ -565,6 +577,7 @@ func (run *Run) textWork(
 			register[r.Cmd.Register+"_failed"] = "false"
 			register[r.Cmd.Register+"_status"] = "ok"
 		}
+		run.registerMu.Unlock()
 	}
 
 	if err != nil {
@@ -588,13 +601,15 @@ func runTextCmd(
 	prefix string,
 	register string,
 	wg *sync.WaitGroup,
+	stdout io.Writer,
+	stderr io.Writer,
 ) (string, string, string, error) {
 	buf := new(bytes.Buffer)
 	bufOut := new(bytes.Buffer)
 	bufErr := new(bytes.Buffer)
 
 	if t.dryRun {
-		printCmd(prefix, t.cmd)
+		printCmd(prefix, t.cmd, stdout)
 		return buf.String(), bufOut.String(), bufErr.String(), nil
 	}
 
@@ -603,9 +618,9 @@ func runTextCmd(
 		var startErr *StartError
 		if t.print != "stdout" || errors.As(err, &startErr) {
 			if prefix != "" {
-				fmt.Printf("%s%s\n", prefix, err.Error())
+				_, _ = fmt.Fprintf(stdout, "%s%s\n", prefix, err.Error())
 			} else {
-				fmt.Printf("%s\n", err.Error())
+				_, _ = fmt.Fprintf(stdout, "%s\n", err.Error())
 			}
 		}
 	}
@@ -627,6 +642,7 @@ func runTextCmd(
 	}
 
 	// Copy over commands STDOUT.
+	wg.Add(1)
 	go func(client Client) {
 		defer wg.Done()
 		var err error
@@ -634,9 +650,9 @@ func runTextCmd(
 		if register == "" {
 			if t.print != "stderr" {
 				if prefix != "" {
-					_, err = io.Copy(os.Stdout, core.NewPrefixer(client.Stdout(i), prefix))
+					_, err = io.Copy(stdout, core.NewPrefixer(client.Stdout(i), prefix))
 				} else {
-					_, err = io.Copy(os.Stdout, client.Stdout(i))
+					_, err = io.Copy(stdout, client.Stdout(i))
 				}
 			}
 		} else {
@@ -645,9 +661,9 @@ func runTextCmd(
 				r := io.TeeReader(client.Stdout(i), mw)
 				// TODO: Refactor to NewReader: https://pkg.go.dev/golang.org/x/text/transform?utm_source=godoc#NewReader
 				if prefix != "" {
-					_, err = io.Copy(os.Stdout, core.NewPrefixer(r, prefix))
+					_, err = io.Copy(stdout, core.NewPrefixer(r, prefix))
 				} else {
-					_, err = io.Copy(os.Stdout, r)
+					_, err = io.Copy(stdout, r)
 				}
 			} else { // don't write to stdout
 				mw := io.MultiWriter(buf, bufOut)
@@ -658,12 +674,12 @@ func runTextCmd(
 		}
 
 		if err != nil && err != io.EOF {
-			fmt.Fprintf(os.Stderr, "%v", err)
+			_, _ = fmt.Fprintf(stderr, "%v", err)
 		}
 	}(t.client)
-	wg.Add(1)
 
 	// Copy over tasks's STDERR.
+	wg.Add(1)
 	go func(client Client) {
 		defer wg.Done()
 		var err error
@@ -671,9 +687,9 @@ func runTextCmd(
 		if register == "" {
 			if t.print != "stdout" {
 				if prefix != "" {
-					_, err = io.Copy(os.Stderr, core.NewPrefixer(client.Stderr(i), prefix))
+					_, err = io.Copy(stderr, core.NewPrefixer(client.Stderr(i), prefix))
 				} else {
-					_, err = io.Copy(os.Stderr, client.Stderr(i))
+					_, err = io.Copy(stderr, client.Stderr(i))
 				}
 			}
 		} else {
@@ -682,9 +698,9 @@ func runTextCmd(
 				r := io.TeeReader(client.Stderr(i), mw)
 				// TODO: Refactor to NewReader: https://pkg.go.dev/golang.org/x/text/transform?utm_source=godoc#NewReader
 				if prefix != "" {
-					_, err = io.Copy(os.Stderr, core.NewPrefixer(r, prefix))
+					_, err = io.Copy(stderr, core.NewPrefixer(r, prefix))
 				} else {
-					_, err = io.Copy(os.Stderr, r)
+					_, err = io.Copy(stderr, r)
 				}
 			} else { // don't write to stdout
 				mw := io.MultiWriter(buf, bufErr)
@@ -695,10 +711,9 @@ func runTextCmd(
 		}
 
 		if err != nil && err != io.EOF {
-			fmt.Fprintf(os.Stderr, "%v", err)
+			_, _ = fmt.Fprintf(stderr, "%v", err)
 		}
 	}(t.client)
-	wg.Add(1)
 
 	wg.Wait()
 
@@ -773,7 +788,7 @@ func PrintHeader(value string, ts dao.Text, padding bool) {
 	}
 }
 
-func printTaskHeader(i int, numTasks int, name string, desc string, ts dao.Text) error {
+func printTaskHeader(i int, numTasks int, name string, desc string, ts dao.Text, w io.Writer) error {
 	data := HeaderData{
 		Name:     name,
 		Desc:     desc,
@@ -791,7 +806,7 @@ func printTaskHeader(i int, numTasks int, name string, desc string, ts dao.Text)
 		header = fmt.Sprintf("%s%s", header, strings.Repeat(ts.HeaderFiller, fillerLen))
 	}
 
-	fmt.Println(header)
+	_, _ = fmt.Fprintln(w, header)
 
 	return nil
 }
@@ -928,9 +943,9 @@ func calcMaxPrefixLength(clients map[string]Client, task dao.Task) (int, error) 
 	return prefixMaxLen, nil
 }
 
-func printCmd(prefix string, cmd string) {
+func printCmd(prefix string, cmd string, w io.Writer) {
 	scanner := bufio.NewScanner(strings.NewReader(cmd))
 	for scanner.Scan() {
-		fmt.Printf("%s%s\n", prefix, scanner.Text())
+		_, _ = fmt.Fprintf(w, "%s%s\n", prefix, scanner.Text())
 	}
 }

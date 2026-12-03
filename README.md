@@ -37,6 +37,7 @@ Interested in managing your git repositories in a similar way? Check out [mani](
 - List servers/tasks via `sake list servers|tasks`
 - Present task output in a compact table format `sake run <task> --output table`
 - Open task/server in your preferred editor `sake edit task <task>`
+- Browse servers and tasks and run them from an interactive terminal UI `sake tui`
 - Import other `sake.yaml` configs
 - [Many more!](docs/recipes.md)
 

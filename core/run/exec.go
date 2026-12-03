@@ -3,6 +3,7 @@ package run
 import (
 	"bufio"
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -33,6 +34,24 @@ type Run struct {
 	// shown after the report so the error isn't lost
 	startErrors   []startError
 	startErrorsMu sync.Mutex
+
+	// Guards the register maps, as commands on the same server can run at the
+	// same time (strategy free)
+	registerMu sync.Mutex
+
+	// NoPrompt never asks on the terminal, for the TUI, which owns it. A server
+	// with an unknown host key, or an identity file that needs a passphrase,
+	// is unreachable instead.
+	NoPrompt bool
+
+	// OwnProcessGroups starts local commands in their own process group (and
+	// session, without a terminal), for the TUI, whose raw terminal doesn't send
+	// them Ctrl-C. StopLocalCommands stops them, with the processes they started.
+	OwnProcessGroups bool
+
+	// Canceler cancels the run from another goroutine, with OwnProcessGroups
+	// [optional]
+	Canceler *Canceler
 }
 
 type startError struct {
@@ -91,7 +110,7 @@ func (run *Run) RunTask(
 	servers := run.Servers
 	task := run.Task
 
-	err := run.setKnownHostsFile(runFlags.KnownHostsFile)
+	err := run.SetKnownHostsFile(runFlags.KnownHostsFile)
 	if err != nil {
 		return err
 	}
@@ -219,7 +238,7 @@ func (run *Run) RunTask(
 			spinner.Start(" Running", 500)
 		}
 
-		data, reportData, derr := run.Table(runFlags.DryRun)
+		data, reportData, derr := run.Table(runFlags.DryRun, os.Stderr)
 		options := print.PrintTableOptions{
 			Theme:            task.Theme,
 			OmitEmptyRows:    task.Spec.OmitEmptyRows,
@@ -260,7 +279,7 @@ func (run *Run) RunTask(
 			fmt.Println()
 		}
 
-		reportData, derr := run.Text(runFlags.DryRun)
+		reportData, derr := run.Text(runFlags.DryRun, os.Stdout, os.Stderr)
 
 		run.CleanupClients()
 
@@ -305,9 +324,11 @@ func (run *Run) SetClients(
 		defer wg.Done()
 
 		local := &LocalhostClient{
-			Name: server.Name,
-			User: server.User,
-			Host: server.Host,
+			Name:            server.Name,
+			User:            server.User,
+			Host:            server.Host,
+			OwnProcessGroup: run.OwnProcessGroups,
+			Canceler:        run.Canceler,
 		}
 
 		switch strategy {
@@ -338,6 +359,7 @@ func (run *Run) SetClients(
 			Host:       server.Host,
 			Port:       server.Port,
 			AuthMethod: authMethod,
+			NoPrompt:   run.NoPrompt,
 		}
 		switch strategy {
 		case "free":
@@ -346,6 +368,19 @@ func (run *Run) SetClients(
 			}
 		default:
 			remote.Sessions = append(remote.Sessions, SSHSession{})
+		}
+
+		// Canceling the run closes a bastion's connection, which ends the
+		// connections made through it, also one still being made. If it's
+		// already canceled, the server is unreachable.
+		keepBastion := func(bastion *SSHClient) bool {
+			closeConn := func() { _ = bastion.conn.Close() }
+			if _, err := run.Canceler.start(func() error { return nil }, closeConn); err != nil {
+				closeConn()
+				errCh <- ErrConnect{Name: server.Name, User: server.User, Host: server.Host, Port: server.Port, Reason: err.Error()}
+				return false
+			}
+			return true
 		}
 
 		if len(server.Bastions) > 0 {
@@ -358,9 +393,13 @@ func (run *Run) SetClients(
 						User:       bastionServer.User,
 						Port:       bastionServer.Port,
 						AuthMethod: authMethod,
+						NoPrompt:   run.NoPrompt,
 					}
-					if err := bastion.Connect(ssh.Dial, run.Config.DisableVerifyHost, run.Config.KnownHostsFile, run.Config.DefaultTimeout, mu); err != nil {
+					if err := bastion.Connect(run.Canceler.dialSSH(), run.Config.DisableVerifyHost, run.Config.KnownHostsFile, run.Config.DefaultTimeout, mu); err != nil {
 						errCh <- *err
+						return
+					}
+					if !keepBastion(bastion) {
 						return
 					}
 				} else {
@@ -370,10 +409,14 @@ func (run *Run) SetClients(
 						User:       bastionServer.User,
 						Port:       bastionServer.Port,
 						AuthMethod: authMethod,
+						NoPrompt:   run.NoPrompt,
 					}
 
 					if err := bastt.Connect(bastion.DialThrough, run.Config.DisableVerifyHost, run.Config.KnownHostsFile, run.Config.DefaultTimeout, mu); err != nil {
 						errCh <- *err
+						return
+					}
+					if !keepBastion(bastt) {
 						return
 					}
 					bastion = bastt
@@ -384,10 +427,19 @@ func (run *Run) SetClients(
 				return
 			}
 		} else {
-			if err := remote.Connect(ssh.Dial, run.Config.DisableVerifyHost, run.Config.KnownHostsFile, run.Config.DefaultTimeout, mu); err != nil {
+			if err := remote.Connect(run.Canceler.dialSSH(), run.Config.DisableVerifyHost, run.Config.KnownHostsFile, run.Config.DefaultTimeout, mu); err != nil {
 				errCh <- *err
 				return
 			}
+		}
+
+		// Canceling the run closes the connection, which ends its commands.
+		// If it's already canceled, the server is unreachable.
+		closeConn := func() { _ = remote.conn.Close() }
+		if _, err := run.Canceler.start(func() error { return nil }, closeConn); err != nil {
+			closeConn()
+			errCh <- ErrConnect{Name: server.Name, User: server.User, Host: server.Host, Port: server.Port, Reason: err.Error()}
+			return
 		}
 
 		clientCh <- remote
@@ -414,8 +466,35 @@ func (run *Run) SetClients(
 		signers.fingerprints[fp] = s
 	}
 
+	// With NoPrompt, a server whose identity file needs a passphrase connects
+	// with the ssh-agent's keys, as the key may be there (it's only matched by
+	// the .pub file next to it). Without agent keys it's unreachable, and the
+	// other servers still run.
+	var noSigner []ErrConnect
+	skipRemote := make(map[string]bool)
+	passphraseErrs := make(map[string]error)
 	for _, server := range run.Servers {
-		err := populateSigners(server, &signers)
+		err := populateSigners(run.Canceler.Context(), server, &signers, run.NoPrompt)
+		var passErr *PassphraseError
+		if errors.As(err, &passErr) {
+			// A local server doesn't use the key
+			if server.Local {
+				continue
+			}
+			if len(signers.agentSigners) > 0 {
+				passphraseErrs[server.Name] = err
+				continue
+			}
+			skipRemote[server.Name] = true
+			noSigner = append(noSigner, ErrConnect{
+				Name:   server.Name,
+				User:   server.User,
+				Host:   server.Host,
+				Port:   server.Port,
+				Reason: err.Error(),
+			})
+			continue
+		}
 		if err != nil {
 			return []ErrConnect{}, err
 		}
@@ -425,7 +504,7 @@ func (run *Run) SetClients(
 	for _, server := range run.Servers {
 		wg.Add(1)
 		go createLocalClient(task.Spec.Strategy, len(task.Tasks), server, &wg)
-		if !server.Local {
+		if !server.Local && !skipRemote[server.Name] {
 			wg.Add(1)
 			authMethods := getAuthMethod(server, &signers)
 			go createRemoteClient(task.Spec.Strategy, len(task.Tasks), authMethods, server, &wg, &mu)
@@ -450,8 +529,12 @@ func (run *Run) SetClients(
 	run.LocalClients = localCLients
 	run.RemoteClients = remoteClients
 
-	var unreachable []ErrConnect
+	unreachable := noSigner
 	for err := range errCh {
+		// The agent's keys didn't work, the key that needs a passphrase may have
+		if passErr, ok := passphraseErrs[err.Name]; ok {
+			err.Reason = fmt.Sprintf("%s; %s", err.Reason, passErr)
+		}
 		unreachable = append(unreachable, err)
 	}
 
@@ -851,7 +934,7 @@ func (run *Run) ParseTask(
 			run.Task.Tasks[j].Local = runFlags.Local
 		}
 
-		envs, err := dao.ParseTaskEnv(run.Task.Tasks[j].Envs, userArgs, run.Task.Envs, configEnv)
+		envs, err := dao.ParseTaskEnvContext(run.Canceler.Context(), run.Task.Tasks[j].Envs, userArgs, run.Task.Envs, configEnv)
 		if err != nil {
 			return err
 		}
@@ -905,19 +988,23 @@ func (run *Run) CheckTaskNoColor() {
 	}
 }
 
-func (run *Run) setKnownHostsFile(knownHostsFileFlag string) error {
-	if knownHostsFileFlag != "" {
-		run.Config.KnownHostsFile = knownHostsFileFlag
-		return nil
-	}
-
-	value, found := os.LookupEnv("SAKE_KNOWN_HOSTS_FILE")
-	if found {
-		run.Config.KnownHostsFile = value
-		return nil
-	}
-
+// SetKnownHostsFile sets the known hosts file from the flag, or else the
+// SAKE_KNOWN_HOSTS_FILE environment variable, or keeps the config's
+func (run *Run) SetKnownHostsFile(knownHostsFileFlag string) error {
+	run.Config.KnownHostsFile = KnownHostsFile(knownHostsFileFlag, run.Config.KnownHostsFile)
 	return nil
+}
+
+// KnownHostsFile returns the known hosts file a run uses: the flag's, else
+// the SAKE_KNOWN_HOSTS_FILE environment variable's, else the config's
+func KnownHostsFile(knownHostsFileFlag string, configKnownHostsFile string) string {
+	if knownHostsFileFlag != "" {
+		return knownHostsFileFlag
+	}
+	if value, found := os.LookupEnv("SAKE_KNOWN_HOSTS_FILE"); found {
+		return value
+	}
+	return configKnownHostsFile
 }
 
 // getWorkDir returns the directory a command runs in. Commands run on this
@@ -933,7 +1020,7 @@ func getWorkDir(runsLocally bool, cmd dao.TaskCmd, server dao.Server) string {
 	return dao.SelectFirstNonEmpty(cmd.RemoteDir, server.RemoteDir)
 }
 
-func populateSigners(server dao.Server, signers *Signers) error {
+func populateSigners(ctx context.Context, server dao.Server, signers *Signers, noPrompt bool) error {
 	// If no identity or password provided, return
 	if server.IdentityFile == nil && server.Password == nil {
 		return nil
@@ -969,7 +1056,7 @@ func populateSigners(server dao.Server, signers *Signers) error {
 
 	// If only password provided -> assume password login
 	if server.IdentityFile == nil && server.Password != nil {
-		passAuthMethod, err := GetPasswordAuth(server)
+		passAuthMethod, err := GetPasswordAuth(ctx, server)
 		if err != nil {
 			return err
 		}
@@ -977,7 +1064,7 @@ func populateSigners(server dao.Server, signers *Signers) error {
 		return nil
 	} else if server.Password != nil {
 		// If identity key + password -> assume password protected, populate and return
-		signer, err := GetPasswordIdentitySigner(server)
+		signer, err := GetPasswordIdentitySigner(ctx, server)
 		if err != nil {
 			return err
 		}
@@ -985,7 +1072,7 @@ func populateSigners(server dao.Server, signers *Signers) error {
 		return nil
 	} else {
 		// If identity key -> try first without passphrase, if passphrase required prompt password, return
-		signer, err := GetSigner(*server.IdentityFile)
+		signer, err := GetSigner(*server.IdentityFile, noPrompt)
 		if err != nil {
 			return err
 		}

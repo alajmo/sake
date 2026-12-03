@@ -22,3 +22,7 @@ release-changelog.md
 .netlify
 .tags
 known_hosts
+
+# Local notes
+/memory/
+/STAT_MONITORING_PLAN.md
