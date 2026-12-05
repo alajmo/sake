@@ -49,7 +49,6 @@ type SSHClient struct {
 
 type SSHSession struct {
 	sess         *ssh.Session
-	remoteStdin  io.WriteCloser
 	remoteStdout io.Reader
 	remoteStderr io.Reader
 	sessOpened   bool
@@ -139,10 +138,8 @@ func (c *SSHClient) Run(i int, env []string, workDir string, shell string, cmdSt
 		return err
 	}
 
-	c.Sessions[i].remoteStdin, err = sess.StdinPipe()
-	if err != nil {
-		return err
-	}
+	// Nothing writes to the command's stdin, so it gets EOF (sess.Stdin is
+	// nil) instead of waiting for input that never comes
 
 	c.Sessions[i].remoteStdout, err = sess.StdoutPipe()
 	if err != nil {
@@ -198,10 +195,6 @@ func (c *SSHClient) Close(i int) error {
 	return err
 }
 
-func (c *SSHClient) Stdin(i int) io.WriteCloser {
-	return c.Sessions[i].remoteStdin
-}
-
 func (c *SSHClient) Stderr(i int) io.Reader {
 	return c.Sessions[i].remoteStderr
 }
@@ -225,14 +218,6 @@ func (c *SSHClient) DialThrough(net, addr string, config *ssh.ClientConfig) (*ss
 
 func (c *SSHClient) Prefix() (string, string, string, uint16) {
 	return c.Name, c.Host, c.User, c.Port
-}
-
-func (c *SSHClient) Write(i int, p []byte) (n int, err error) {
-	return c.Sessions[i].remoteStdin.Write(p)
-}
-
-func (c *SSHClient) WriteClose(i int) error {
-	return c.Sessions[i].remoteStdin.Close()
 }
 
 func (c *SSHClient) Signal(i int, sig os.Signal) error {

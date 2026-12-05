@@ -129,3 +129,11 @@ func TestTextExitsWhenFailuresStopTheRun(t *testing.T) {
 		t.Errorf("a run that went on after a failure returned %v, want nil", err)
 	}
 }
+
+// A command that reads stdin gets EOF instead of waiting forever
+func TestCommandReadingStdinFinishes(t *testing.T) {
+	_, stdout, _ := runLocal(t, `read x; echo "got [$x]"`, "", "", false)
+	if stdout != "got []\n" {
+		t.Errorf("printed %q, want %q", stdout, "got []\n")
+	}
+}
