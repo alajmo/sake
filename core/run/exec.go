@@ -228,7 +228,8 @@ func (run *Run) RunTask(
 		}
 	}
 
-	if runFlags.Confirm && !confirmExecute(run.Task.Name) {
+	// The spec has the --confirm flag merged in (ParseTask)
+	if run.Task.Spec.Confirm && !confirmExecute(run.Task.Name) {
 		return nil
 	}
 
