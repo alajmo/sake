@@ -870,6 +870,8 @@ func TestAgentSocket(t *testing.T) {
 		{"%d/.1password/agent.sock", "/home/test/.1password/agent.sock"},
 		{"/run/%r@%h:%p.sock", "/run/deploy@db.lab:2222.sock"},
 		{"/run/100%%.sock", "/run/100%.sock"},
+		// As in ssh, an unset $VAR means no agent
+		{"$UNSET_SOCK", ""},
 	}
 	for _, tt := range tests {
 		server.IdentityAgent = tt.identityAgent
@@ -881,9 +883,9 @@ func TestAgentSocket(t *testing.T) {
 		}
 	}
 
-	// As in ssh, an unset variable or an unknown token is an error, instead
-	// of a path that was never written
-	for _, identityAgent := range []string{"$UNSET_SOCK", "${UNSET_DIR}/agent.sock", "%C/agent.sock", "/run/agent%"} {
+	// As in ssh, an invalid variable name, an unset ${VAR} or an unknown token
+	// is an error, instead of a path that was never written
+	for _, identityAgent := range []string{"$HOME/agent.sock", "${UNSET_DIR}/agent.sock", "%C/agent.sock", "/run/agent%"} {
 		server.IdentityAgent = identityAgent
 		if got, err := agentSocket(server); err == nil {
 			t.Errorf("agentSocket(%q) = %q, want an error", identityAgent, got)

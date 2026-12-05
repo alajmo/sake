@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/user"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -574,7 +575,7 @@ func shellQuote(s string) string {
 //
 //   - none: no agent
 //   - SSH_AUTH_SOCK: SSH_AUTH_SOCK
-//   - $VAR: the environment variable VAR
+//   - $VAR: the environment variable VAR, no agent if it's unset
 //   - otherwise a path, where ~ is the home directory, ${VAR} the environment
 //     variable VAR, and %d, %u, %i, %L, %l, %h, %r, %p and %% the tokens of
 //     ssh_config(5)
@@ -587,11 +588,10 @@ func agentSocket(server dao.Server) (string, error) {
 		return "", nil
 	case strings.HasPrefix(identityAgent, "$") && !strings.HasPrefix(identityAgent, "${"):
 		name := identityAgent[1:]
-		sock, found := os.LookupEnv(name)
-		if !found {
-			return "", fmt.Errorf("IdentityAgent %s: %s is not set", identityAgent, name)
+		if !envName.MatchString(name) {
+			return "", fmt.Errorf("IdentityAgent %s: invalid environment variable name %q", identityAgent, name)
 		}
-		return sock, nil
+		return os.Getenv(name), nil
 	}
 
 	path, err := expandAgentPath(identityAgent, server)
@@ -600,6 +600,9 @@ func agentSocket(server dao.Server) (string, error) {
 	}
 	return path, nil
 }
+
+// envName is a valid environment variable name
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // expandAgentPath expands ~, ${VAR} and the % tokens in an IdentityAgent path
 func expandAgentPath(identityAgent string, server dao.Server) (string, error) {
