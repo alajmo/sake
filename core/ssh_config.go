@@ -24,12 +24,6 @@ type SSHConfig struct {
 	agents []agentSection
 }
 
-// IdentityAgent returns the IdentityAgent ssh uses for host, the host as
-// written before HostName replaces it, or "" if none is set
-func (c *SSHConfig) IdentityAgent(host string) string {
-	return c.IdentityAgentFor(SSHTarget{Host: host})
-}
-
 // IdentityAgentFor returns the IdentityAgent ssh uses for target, or "" if
 // none is set. Unlike the other settings, it's read as ssh reads it: the
 // first value of the sections that match, in the file's order, also from a

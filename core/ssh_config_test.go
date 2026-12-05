@@ -9,6 +9,12 @@ import (
 	"time"
 )
 
+// IdentityAgent returns the IdentityAgent ssh uses for host, the host as
+// written
+func (c *SSHConfig) IdentityAgent(host string) string {
+	return c.IdentityAgentFor(SSHTarget{Host: host})
+}
+
 func TestSSHConfigIdentityAgent(t *testing.T) {
 	// The config of #64, where only Host * sets the 1Password agent, with
 	// a quoted path that has a space, and named hosts that override it

@@ -2,15 +2,23 @@
 
 ## Unreleased
 
-### Fixes
+### Features
 
 - Use the ssh-agent that `IdentityAgent` sets in the ssh config, like 1Password's, instead of only `SSH_AUTH_SOCK`. It's read as ssh reads it: the first value of the matching `Host` sections in the file's order, also from `Host *` and `Include`d files, from a `Match` block whose criteria are `all`, `host`, `originalhost`, `user` or `localuser` (others, like `exec`, are skipped), with `?` and `!` patterns, a quoted path, `~`, `${VAR}`, `$VAR`, the `%d`, `%u`, `%i`, `%L`, `%l`, `%h`, `%r`, `%p` tokens, `SSH_AUTH_SOCK` and `none`. An unset `$VAR` means no agent, and an invalid variable name, an unset `${VAR}` or an unknown token is an error for that server
+- A bastion uses the ssh-agent of its own host in the ssh config, as ssh does for a `ProxyJump`, with the server's `identity_file` and `password`
+
+### Breaking
+
+- An `Include` with a glob in the ssh config, like `Include config.d/*`, is now read instead of skipped, so the hosts it defines get their `HostName`, `User`, `Port`, `IdentityFile` and `ProxyJump`
+- The settings of a `Match` block in the ssh config no longer join the `Host` section before it. `Match all` applies to every host, and other `Match` blocks are skipped, as sake doesn't evaluate their criteria for these settings
+- A bastion no longer uses the server's ssh-agent, but its own: `SSH_AUTH_SOCK`, or its host's `IdentityAgent`
+
+### Fixes
+
 - Fix `Key=value` and `Key = value` lines in the ssh config, which gave the value `= value`, like the user `= root`
-- Fix the settings of a `Match` block in the ssh config joining the `Host` section before it. `Match all` applies to every host, and other `Match` blocks are skipped, as sake doesn't evaluate their criteria
-- Fix a relative `Include` in the ssh config, like `Include config.d/work`, failing the parse, as it was opened from the current directory: it's read from `~/.ssh`, or `/etc/ssh` for a config there, as ssh does. An `Include` with a glob, like `Include config.d/*`, is now read instead of skipped, so the hosts it defines now get their `HostName`, `User`, `Port`, `IdentityFile` and `ProxyJump`. An `Include` that can't be read or parsed is skipped, and an `Include` loop ends
+- Fix a relative `Include` in the ssh config, like `Include config.d/work`, failing the parse, as it was opened from the current directory: it's read from `~/.ssh`, or `/etc/ssh` for a config there, as ssh does. An `Include` that can't be read or parsed is skipped, and an `Include` loop ends
 - Fix an ssh-agent that never answers hanging the run: connecting to it and listing its keys take at most `default_timeout`
 - Fix "too many authentication failures" when the ssh-agent holds many keys: a server's `identity_file` key is offered first, as ssh does
-- A bastion uses the ssh-agent of its own host in the ssh config, as ssh does for a `ProxyJump`, with the server's `identity_file` and `password`
 - An ssh-agent that can't be reached no longer fails the whole run: a server still connects with its `identity_file` or `password`, as with ssh, and one with neither is unreachable with the agent's error. The agent is only opened when a remote server uses it
 
 ## 0.16.0
