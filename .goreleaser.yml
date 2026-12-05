@@ -1,3 +1,4 @@
+version: 2
 project_name: sake
 
 before:
@@ -19,11 +20,11 @@ builds:
       - openbsd
     goarch:
       - amd64
-      - 386
+      - '386'
       - arm
       - arm64
     goarm:
-      - 7
+      - '7'
 
     ignore:
       - goos: freebsd
@@ -39,7 +40,7 @@ builds:
       - goos: darwin
         goarch: arm
       - goos: darwin
-        goarch: 386
+        goarch: '386'
 
       - goos: windows
         goarch: arm
@@ -62,20 +63,17 @@ archives:
 
 brews:
   - name: sake
-    description: "sake is a CLI tool that enables you to run commands on servers via ssh"
-    homepage: "https://sakecli.com"
-    license: "MIT"
-    tap:
+    description: 'sake is a CLI tool that enables you to run commands on servers via ssh'
+    homepage: 'https://sakecli.com'
+    license: 'MIT'
+    repository:
       owner: alajmo
       name: homebrew-sake
-      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
-    folder: Formula
+      token: '{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}'
+    directory: Formula
 
 checksum:
   name_template: 'checksums.txt'
 
 snapshot:
-  name_template: '{{ .Tag }}'
-
-changelog:
-  skip: true
+  version_template: '{{ .Tag }}'
