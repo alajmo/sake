@@ -17,6 +17,8 @@ Both can be set on servers, tasks and task-list entries. The most specific value
 
 Values are never joined. If a task sets `remote_dir`, the server's `remote_dir` is ignored.
 
+With nested references (a task referencing a task that references another), the task you run comes first, then each referenced task from the outermost in, with its task-list entry before the task itself. The same order applies to `shell` and `env`.
+
 ## Which key is used
 
 | Host   | Task         | Runs on | Uses         |

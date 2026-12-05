@@ -6,9 +6,35 @@
 
 - Add `sake tui`, an interactive terminal UI for browsing servers and tasks, running tasks and executing ad-hoc commands, with live output. Use `--reload` to reload the config when it changes
 
+### Changes
+
+- Text output now exits non-zero when failures stop the run (`max_fail_percentage`, which is 0 by default), as table output does, also with `any_errors_fatal: false`. A run that goes on past its failures still exits 0
+- A spec's `confirm: true` now asks before running the task, as `--confirm` does
+- A task's own `theme` is now used by `sake run`, unless `--theme` is given
+- In nested task references, a task's `local_dir`, `remote_dir`, `shell` and `env` now win over those of the tasks it references, at any depth, as they already did for a direct reference. See [Working Directory](work-dir)
+- The commands of a task referenced from an imported config now default to that config's folder, instead of the folder of the config whose task references it
+- Commands get an empty stdin, so a command that reads it (`read`, `cat`, a `[Y/n]` prompt) gets end-of-file instead of waiting forever
+- `tty: true` tasks fail on Windows, which doesn't support them, instead of doing nothing and reporting ok
+
 ### Fixes
 
 - Fix a data race on `register` values with `strategy: free`, which could crash sake with `concurrent map writes`
+- Fix garbled or lost output when a command writes to stdout and stderr at once
+- Fix text output hanging with `print: stdout` or `print: stderr` when the command writes a lot to the other stream
+- Fix `register` values being doubled with `print: stdout` or `print: stderr`
+- Fix the `--tty` flag having no effect
+- Fix environment variables in `identity_file` not being expanded
+- Fix a panic on `~` in `identity_file` or `known_hosts_file` when `$HOME` is unset
+- Fix inventory hosts all getting the last host's `S_HOST`, `S_USER` and `S_PORT`
+- Fix inventory hosts not connecting through their server's `bastion`
+- Fix a local `shell` with more than one flag, like `bash -e -c`
+- Fix a `tty: true` task's `env` not overriding the user's environment
+- Fix `sake run` hanging when reading a host key answer fails
+- Fix `sake run` asking for the passphrase of a key that a local server doesn't use
+- Fix `sake run` hanging on a server that accepts the connection but never answers the SSH handshake: `default_timeout` now covers the handshake too
+- Fix a server whose bastion fails being listed as "Bastion" with the bastion's address
+- Fix SSH sessions, bastion connections and the ssh-agent connection being left open
+- Fix the README links to the config and command references, and `make gen-man` writing a stray `docs/command-reference.md`
 
 ## 0.16.0
 
