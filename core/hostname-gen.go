@@ -18,6 +18,9 @@ func EvaluateInventory(
 	userEnvs []string,
 ) ([]string, error) {
 	args := strings.Fields(shell)
+	if len(args) == 0 {
+		return []string{}, &InventoryEvalFailed{Err: fmt.Sprintf("%s: the shell %q has no program", input, shell)}
+	}
 	shellProgram := args[0]
 	shellFlag := append(args[1:], input)
 

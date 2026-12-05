@@ -135,3 +135,9 @@ func TestEvaluateInventoryShellWithSeveralFlags(t *testing.T) {
 	test.CheckErr(t, err)
 	test.CheckEqualStringArr(t, hosts, []string{"192.168.0.1"})
 }
+
+// A shell with no program fails the inventory instead of panicking
+func TestEvaluateInventoryShellWithoutProgram(t *testing.T) {
+	_, err := EvaluateInventory("  ", "", "echo 192.168.0.1", []string{}, []string{})
+	test.WantErr(t, err)
+}

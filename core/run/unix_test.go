@@ -249,3 +249,12 @@ func TestOverrideEnv(t *testing.T) {
 		t.Errorf("overrideEnv() changed its input to %q", env)
 	}
 }
+
+// A shell with no program fails the command instead of panicking
+func TestLocalShellWithoutProgram(t *testing.T) {
+	client := &LocalhostClient{Sessions: []LocalSession{{}}}
+	if err := client.Run(0, nil, "", "  ", "echo ok"); err == nil {
+		_ = client.Wait(0)
+		t.Fatal("a command started with a blank shell")
+	}
+}
