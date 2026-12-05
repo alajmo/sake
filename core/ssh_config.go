@@ -242,13 +242,12 @@ func parseInternal(r io.Reader, cfg string) (*hostinfoMap, error) {
 					continue
 				}
 
-				parts := strings.SplitN(node, " ", 2)
-				if len(parts) != 2 {
+				// The keyword ends at a blank or =, as in ssh, which allows
+				// User=root and User = root
+				key, value := splitConfigLine(node)
+				if value == "" {
 					return nil, fmt.Errorf("%s: invalid node on app %q: %q", cfg, name, node)
 				}
-
-				key := strings.ToLower(strings.TrimSpace(parts[0]))
-				value := strings.TrimSpace(parts[1])
 
 				switch key {
 				case "hostname":

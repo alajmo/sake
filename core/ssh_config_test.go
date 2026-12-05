@@ -171,3 +171,17 @@ func TestSSHConfigIdentityAgentSkipsUnreadable(t *testing.T) {
 		t.Errorf("IdentityAgent(%q) = %q, want %q", "a", got, "/b.sock")
 	}
 }
+
+// ssh allows = between a keyword and its value, with or without blanks, and
+// tabs
+func TestSSHConfigKeyValue(t *testing.T) {
+	content := "Host a\n  User=root\n  Port = 2222\n  HostName\t10.0.0.1\n  IdentityFile= ~/.ssh/a\n"
+	config, err := parseSSHConfig(strings.NewReader(content), "config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := config.Hosts["a"]
+	if a.User != "root" || a.Port != "2222" || a.HostName != "10.0.0.1" || len(a.IdentityFiles) != 1 || a.IdentityFiles[0] != "~/.ssh/a" {
+		t.Errorf("host a is %+v, want user root, port 2222, host name 10.0.0.1 and identity file ~/.ssh/a", a)
+	}
+}
