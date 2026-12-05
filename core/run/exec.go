@@ -308,9 +308,8 @@ func (run *Run) RunTask(
 }
 
 type Signers struct {
-	agentSigners []ssh.Signer
-	fingerprints map[string]ssh.Signer     // fingerprint -> signer
-	identities   map[string]ssh.Signer     // identityFile -> signer
+	agents     map[string][]ssh.Signer   // server name -> the keys of its ssh-agent
+	identities map[string]ssh.Signer     // identityFile -> signer
 	passwords    map[string]ssh.AuthMethod // password -> signer
 }
 
@@ -456,24 +455,45 @@ func (run *Run) SetClients(
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 
-	// Returning waits for the connections, so the agent is done signing
-	agentSigners, closeAgent, err := GetSSHAgentSigners()
-	if err != nil {
-		return []ErrConnect{}, err
-	}
-	defer closeAgent()
-
 	signers := Signers{
-		agentSigners: agentSigners,
-		fingerprints: make(map[string]ssh.Signer),
-		identities:   make(map[string]ssh.Signer),
-		passwords:    make(map[string]ssh.AuthMethod),
+		agents:     make(map[string][]ssh.Signer),
+		identities: make(map[string]ssh.Signer),
+		passwords:  make(map[string]ssh.AuthMethod),
 	}
 
-	// Generate fingerprint (public key) for each agent key
-	for _, s := range signers.agentSigners {
-		fp := ssh.FingerprintSHA256(s.PublicKey())
-		signers.fingerprints[fp] = s
+	// Each remote server uses the ssh-agent its IdentityAgent names, or the
+	// one at SSH_AUTH_SOCK. An agent is opened once, only if a remote server
+	// uses it. Returning waits for the connections, so the agents are done
+	// signing when they're closed.
+	agentKeys := make(map[string][]ssh.Signer) // socket -> keys
+	var closeAgents []func()
+	defer func() {
+		for _, closeAgent := range closeAgents {
+			closeAgent()
+		}
+	}()
+	for _, server := range run.Servers {
+		if server.Local {
+			continue
+		}
+		sock, err := agentSocket(server.IdentityAgent)
+		if err != nil {
+			return []ErrConnect{}, err
+		}
+		if sock == "" {
+			continue
+		}
+		keys, opened := agentKeys[sock]
+		if !opened {
+			var closeAgent func()
+			keys, closeAgent, err = getAgentSigners(sock)
+			if err != nil {
+				return []ErrConnect{}, err
+			}
+			closeAgents = append(closeAgents, closeAgent)
+			agentKeys[sock] = keys
+		}
+		signers.agents[server.Name] = keys
 	}
 
 	// With NoPrompt, a server whose identity file needs a passphrase connects
@@ -493,7 +513,7 @@ func (run *Run) SetClients(
 		err := populateSigners(run.Canceler.Context(), server, &signers, run.NoPrompt)
 		var passErr *PassphraseError
 		if errors.As(err, &passErr) {
-			if len(signers.agentSigners) > 0 {
+			if len(signers.agents[server.Name]) > 0 {
 				passphraseErrs[server.Name] = err
 				continue
 			}
@@ -597,13 +617,17 @@ func ParseServers(
 		return nil, nil
 	}
 
-	cfg, err := core.ParseSSHConfig(*sshConfigFile)
+	sshConfig, err := core.ParseSSHConfig(*sshConfigFile)
 	if err != nil {
 		return nil, err
 	}
+	cfg := sshConfig.Hosts
 
 	var errConnects []ErrConnect
 	for i := range *servers {
+		// Looked up by the host as written, before HostName replaces it, as
+		// ssh matches Host sections
+		(*servers)[i].IdentityAgent = sshConfig.IdentityAgent((*servers)[i].Host)
 		serv := cfg[(*servers)[i].Host]
 		// Bastion resolve, for instance, host: server-1 has an entry in ssh config
 		// that has ProxyJump, ProxyJump alias or if in sake it has a bastion: server-1
@@ -1066,10 +1090,11 @@ func populateSigners(ctx context.Context, server dao.Server, signers *Signers, n
 			return err
 		}
 
-		v, found := signers.fingerprints[fp]
-		if found {
-			signers.identities[*server.IdentityFile] = v
-			return nil
+		for _, key := range signers.agents[server.Name] {
+			if ssh.FingerprintSHA256(key.PublicKey()) == fp {
+				signers.identities[*server.IdentityFile] = key
+				return nil
+			}
 		}
 	}
 
@@ -1104,9 +1129,7 @@ func getAuthMethod(server dao.Server, signers *Signers) []ssh.AuthMethod {
 	var authMethods []ssh.AuthMethod
 	var publicKeys []ssh.Signer
 
-	if len(signers.agentSigners) > 0 {
-		publicKeys = append(publicKeys, signers.agentSigners...)
-	}
+	publicKeys = append(publicKeys, signers.agents[server.Name]...)
 
 	if server.IdentityFile != nil {
 		pubKey, found := signers.identities[*server.IdentityFile]

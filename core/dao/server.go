@@ -40,6 +40,8 @@ type Server struct {
 	// Internal
 	Group   string
 	PubFile *string
+	// The IdentityAgent from the user's ssh config, "" if not set
+	IdentityAgent string
 
 	RootDir     string // config dir
 	context     string // config path

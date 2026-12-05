@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -20,6 +21,7 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 	"golang.org/x/term"
 
+	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
 )
 
@@ -566,15 +568,42 @@ func shellQuote(s string) string {
 	return `'` + strings.ReplaceAll(s, `'`, `'\''`) + `'`
 }
 
-// GetSSHAgentSigners returns the keys of the running ssh-agent, if any, and a
-// func that closes the connection to it. The signers sign through that
-// connection, so close it once the SSH connections are made.
-func GetSSHAgentSigners() ([]ssh.Signer, func(), error) {
-	sockPath, found := os.LookupEnv("SSH_AUTH_SOCK")
-	if !found {
-		return []ssh.Signer{}, func() {}, nil
+// agentSocket returns the socket of the ssh-agent for an IdentityAgent from the
+// ssh config, read as ssh does, or "" for no agent. Without an IdentityAgent
+// it's SSH_AUTH_SOCK.
+//
+//   - none: no agent
+//   - SSH_AUTH_SOCK: SSH_AUTH_SOCK
+//   - $VAR: the environment variable VAR
+//   - otherwise a path, where ~/ is the home directory and ${VAR} the
+//     environment variable VAR. The % tokens aren't supported.
+func agentSocket(identityAgent string) (string, error) {
+	switch {
+	case identityAgent == "" || identityAgent == "SSH_AUTH_SOCK":
+		return os.Getenv("SSH_AUTH_SOCK"), nil
+	case identityAgent == "none":
+		return "", nil
+	case strings.HasPrefix(identityAgent, "$") && !strings.HasPrefix(identityAgent, "${"):
+		return os.Getenv(identityAgent[1:]), nil
 	}
 
+	path := envRef.ReplaceAllStringFunc(identityAgent, func(ref string) string {
+		return os.Getenv(ref[2 : len(ref)-1])
+	})
+	path, err := core.ExpandPath(path)
+	if err != nil {
+		return "", fmt.Errorf("IdentityAgent %q: %w", identityAgent, err)
+	}
+	return path, nil
+}
+
+// envRef is an environment variable in an ssh config value, like ${HOME}
+var envRef = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*\}`)
+
+// getAgentSigners returns the keys of the ssh-agent at sockPath, and a func
+// that closes the connection to it. The signers sign through that connection,
+// so close it once the SSH connections are made.
+func getAgentSigners(sockPath string) ([]ssh.Signer, func(), error) {
 	sock, err := net.Dial("unix", sockPath)
 	if err != nil {
 		return []ssh.Signer{}, func() {}, err

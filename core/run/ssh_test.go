@@ -847,3 +847,106 @@ func TestHandshakeTimeoutAbortsWithoutClosing(t *testing.T) {
 		t.Fatal("a timed out handshake waits for a close that blocks")
 	}
 }
+
+// IdentityAgent values are read as ssh reads them
+func TestAgentSocket(t *testing.T) {
+	t.Setenv("HOME", "/home/test")
+	t.Setenv("SSH_AUTH_SOCK", "/run/agent.sock")
+	t.Setenv("OTHER_SOCK", "/run/other.sock")
+
+	tests := []struct {
+		identityAgent string
+		want          string
+	}{
+		{"", "/run/agent.sock"},
+		{"SSH_AUTH_SOCK", "/run/agent.sock"},
+		{"none", ""},
+		{"$OTHER_SOCK", "/run/other.sock"},
+		{"${OTHER_SOCK}", "/run/other.sock"},
+		{"$UNSET_SOCK", ""},
+		{"/run/1password.sock", "/run/1password.sock"},
+		{"~/Library/Group Containers/1password/agent.sock", "/home/test/Library/Group Containers/1password/agent.sock"},
+		{"${HOME}/.1password/agent.sock", "/home/test/.1password/agent.sock"},
+	}
+	for _, tt := range tests {
+		got, err := agentSocket(tt.identityAgent)
+		if err != nil {
+			t.Errorf("agentSocket(%q) returned %v", tt.identityAgent, err)
+		} else if got != tt.want {
+			t.Errorf("agentSocket(%q) = %q, want %q", tt.identityAgent, got, tt.want)
+		}
+	}
+}
+
+// A server connects with the agent its IdentityAgent names, as in #64, where
+// SSH_AUTH_SOCK had a literal ~ and only the ssh config had the 1Password
+// agent. A server with IdentityAgent none uses no agent.
+func TestSetClientsUsesIdentityAgent(t *testing.T) {
+	_, pub, priv := writeKey(t, "")
+	agentConns := startAgent(t, priv)
+	sock := os.Getenv("SSH_AUTH_SOCK")
+	t.Setenv("HOME", filepath.Dir(sock))
+	t.Setenv("SSH_AUTH_SOCK", "~/Library/Group Containers/1password/agent.sock")
+
+	port := startSSHServer(t, pub)
+	servers := []dao.Server{
+		{Name: "agent", Host: "127.0.0.1", Port: port, User: "test", IdentityAgent: "~/agent.sock"},
+		{Name: "no-agent", Host: "127.0.0.1", Port: port, User: "test", IdentityAgent: "none"},
+	}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	runner := &Run{Servers: servers, Task: task, Config: dao.Config{DefaultTimeout: 5, DisableVerifyHost: true}, NoPrompt: true}
+
+	numClients := len(servers) * 2
+	unreachable, err := runner.SetClients(task, &core.RunFlags{}, numClients, make(chan Client, numClients), make(chan ErrConnect, numClients))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(runner.CleanupClients)
+
+	if _, ok := runner.RemoteClients["agent"]; !ok {
+		t.Errorf("the server doesn't connect with its IdentityAgent, unreachable servers are %+v", unreachable)
+	}
+	if len(unreachable) != 1 || unreachable[0].Name != "no-agent" {
+		t.Errorf("unreachable servers are %+v, want no-agent, which has no key", unreachable)
+	}
+	waitForConnections(t, agentConns, 0, "agent")
+}
+
+// A run with only local servers doesn't open the agent, so a broken
+// SSH_AUTH_SOCK doesn't fail it
+func TestSetClientsLocalOnlySkipsAgent(t *testing.T) {
+	t.Setenv("SSH_AUTH_SOCK", "~/missing/agent.sock")
+	servers := []dao.Server{{Name: "local", Host: "localhost", Local: true}}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	runner := &Run{Servers: servers, Task: task, Config: dao.Config{DefaultTimeout: 5}}
+
+	if _, err := runner.SetClients(task, &core.RunFlags{}, 2, make(chan Client, 2), make(chan ErrConnect, 2)); err != nil {
+		t.Errorf("a local run fails on the agent: %v", err)
+	}
+}
+
+// ParseServers gives a server the IdentityAgent of its host as written, also
+// from Host *, before HostName replaces the host
+func TestParseServersSetsIdentityAgent(t *testing.T) {
+	sshConfig := filepath.Join(t.TempDir(), "config")
+	content := "Host alias\n  HostName 10.0.0.1\n\nHost *\n  IdentityAgent \"~/Group Containers/agent.sock\"\n"
+	if err := os.WriteFile(sshConfig, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	servers := []dao.Server{
+		{Name: "unlisted", Host: "test.zone.corp", Port: 22, User: "test"},
+		{Name: "alias", Host: "alias", Port: 22, User: "test"},
+	}
+	if _, err := ParseServers(&sshConfig, &servers, &core.RunFlags{}, "inventory"); err != nil {
+		t.Fatal(err)
+	}
+	for _, server := range servers {
+		if server.IdentityAgent != "~/Group Containers/agent.sock" {
+			t.Errorf("%s has IdentityAgent %q, want the one from Host *", server.Name, server.IdentityAgent)
+		}
+	}
+	if servers[1].Host != "10.0.0.1" {
+		t.Errorf("alias has host %q, want its HostName", servers[1].Host)
+	}
+}

@@ -14,32 +14,81 @@ import (
 	"github.com/kevinburke/ssh_config"
 )
 
-// Parse reads and parses the file in the given path.
-func ParseSSHConfig(path string) (map[string](Endpoint), error) {
+// SSHConfig is a user's ssh config
+type SSHConfig struct {
+	// The hosts that have a Host section of their own, with the settings of
+	// the wildcard sections that match them
+	Hosts map[string]Endpoint
+
+	// The IdentityAgent of the wildcard sections, in the file's order
+	agents []patternAgent
+}
+
+type patternAgent struct {
+	pattern glob.Glob
+	agent   string
+}
+
+// IdentityAgent returns the IdentityAgent ssh uses for host, or "" if none is
+// set. Unlike the other settings, it also comes from a wildcard section, like
+// Host *, for a host without a section of its own, as ssh does.
+func (c *SSHConfig) IdentityAgent(host string) string {
+	if e, ok := c.Hosts[host]; ok {
+		return e.IdentityAgent
+	}
+	for _, a := range c.agents {
+		if a.pattern.Match(host) {
+			return a.agent
+		}
+	}
+	return ""
+}
+
+// ParseSSHConfig reads and parses the file in the given path.
+func ParseSSHConfig(path string) (*SSHConfig, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open config: %w", err)
 	}
 	defer func() { _ = f.Close() }()
 
-	endpoints, err := ParseReader(f, path)
-	if err != nil {
-		return nil, err
-	}
-
-	hosts := make(map[string]Endpoint)
-	for _, e := range endpoints {
-		hosts[e.Name] = *e
-	}
-
-	return hosts, nil
+	return parseSSHConfig(f, path)
 }
 
-// ParseReader reads and parses the given reader.
-func ParseReader(r io.Reader, cfg string) ([]*Endpoint, error) {
-	infos, err := parseInternal(r, cfg)
+func parseSSHConfig(r io.Reader, path string) (*SSHConfig, error) {
+	endpoints, wildcards, err := parseReader(r, path)
 	if err != nil {
 		return nil, err
+	}
+
+	config := &SSHConfig{Hosts: make(map[string]Endpoint)}
+	for _, e := range endpoints {
+		config.Hosts[e.Name] = *e
+	}
+
+	if err := wildcards.forEach(func(k string, v hostinfo, err error) error {
+		if err != nil || v.IdentityAgent == "" {
+			return err
+		}
+		g, err := glob.Compile(k)
+		if err != nil {
+			return fmt.Errorf("%s: invalid Host: %q: %w", path, k, err)
+		}
+		config.agents = append(config.agents, patternAgent{pattern: g, agent: v.IdentityAgent})
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
+	return config, nil
+}
+
+// parseReader reads and parses the given reader, and returns the hosts and the
+// wildcard sections
+func parseReader(r io.Reader, cfg string) ([]*Endpoint, *hostinfoMap, error) {
+	infos, err := parseInternal(r, cfg)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	wildcards, hosts := split(infos)
@@ -75,6 +124,7 @@ func ParseReader(r io.Reader, cfg string) ([]*Endpoint, error) {
 			User:          info.User,
 			ProxyJump:     info.ProxyJump,
 			IdentityFiles: info.IdentityFiles,
+			IdentityAgent: info.IdentityAgent,
 			ForwardAgent:  StringToBool(info.ForwardAgent),
 			RequestTTY:    StringToBool(info.RequestTTY),
 			RemoteCommand: info.RemoteCommand,
@@ -83,10 +133,10 @@ func ParseReader(r io.Reader, cfg string) ([]*Endpoint, error) {
 		})
 		return nil
 	}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	return endpoints, nil
+	return endpoints, wildcards, nil
 }
 
 func firstNonEmpty(ss ...string) string {
@@ -110,6 +160,7 @@ type Endpoint struct {
 	SendEnv       []string
 	SetEnv        []string
 	IdentityFiles []string
+	IdentityAgent string
 }
 
 type hostinfo struct {
@@ -123,6 +174,7 @@ type hostinfo struct {
 	SendEnv       []string
 	SetEnv        []string
 	IdentityFiles []string
+	IdentityAgent string
 }
 
 type hostinfoMap struct {
@@ -227,6 +279,11 @@ func parseInternal(r io.Reader, cfg string) (*hostinfoMap, error) {
 					info.ProxyJump = value
 				case "identityfile":
 					info.IdentityFiles = append(info.IdentityFiles, value)
+				case "identityagent":
+					// ssh uses the first value it finds
+					if info.IdentityAgent == "" {
+						info.IdentityAgent = unquote(value)
+					}
 				case "forwardagent": // not used
 					info.ForwardAgent = value
 				case "requesttty": // not used
@@ -316,6 +373,9 @@ func mergeHostinfo(h1 hostinfo, h2 hostinfo) hostinfo {
 	}
 
 	h2.IdentityFiles = append(h2.IdentityFiles, h1.IdentityFiles...)
+	if h1.IdentityAgent != "" {
+		h2.IdentityAgent = h1.IdentityAgent
+	}
 	if h1.ForwardAgent != "" {
 		h2.ForwardAgent = h1.ForwardAgent
 	}
@@ -338,6 +398,15 @@ func parseFileInternal(path string) (*hostinfoMap, error) {
 	}
 	defer func() { _ = f.Close() }()
 	return parseInternal(f, path)
+}
+
+// unquote removes the double quotes around a value, which ssh allows for a
+// value with spaces, like a path
+func unquote(value string) string {
+	if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
+		return value[1 : len(value)-1]
+	}
+	return value
 }
 
 func ExpandPath(p string) (string, error) {

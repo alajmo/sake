@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixes
+
+- Use the ssh-agent that `IdentityAgent` sets in the ssh config, like 1Password's, also from a `Host *` section, instead of only `SSH_AUTH_SOCK`. A quoted path, `~`, `${VAR}`, `$VAR`, `SSH_AUTH_SOCK` and `none` are read as ssh reads them
+- Only connect to the ssh-agent when a remote server uses it, so a run with only local servers no longer fails on a broken `SSH_AUTH_SOCK`
+
 ## 0.16.0
 
 ### Features
