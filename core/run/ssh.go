@@ -248,24 +248,58 @@ func newClientConn(conn net.Conn, addr string, config *ssh.ClientConfig) (*ssh.C
 		return ssh.NewClient(sshConn, chans, reqs), nil
 	}
 
-	// A connection through a bastion has no deadlines, so close it instead
-	timer := time.AfterFunc(config.Timeout, func() { _ = conn.Close() })
+	// A connection through a bastion has no deadlines, so close it instead.
+	// done marks the handshake over, after which the timer does nothing, and
+	// fired that the timer closed conn.
+	var mu sync.Mutex
+	var done, fired bool
+	timer := time.AfterFunc(config.Timeout, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if !done {
+			fired = true
+			_ = conn.Close()
+		}
+	})
 	timedOut := fmt.Errorf("ssh: handshake with %s timed out after %s", addr, config.Timeout)
 
+	// The timer stops while the host key is checked. It's checked again on
+	// each re-key of the connection, after the handshake.
 	cfg := *config
 	if config.HostKeyCallback != nil {
 		cfg.HostKeyCallback = func(hostname string, remote net.Addr, key ssh.PublicKey) error {
-			if !timer.Stop() {
+			mu.Lock()
+			if done {
+				mu.Unlock()
+				return config.HostKeyCallback(hostname, remote, key)
+			}
+			if fired {
+				mu.Unlock()
 				return timedOut
 			}
-			defer timer.Reset(config.Timeout)
-			return config.HostKeyCallback(hostname, remote, key)
+			timer.Stop()
+			mu.Unlock()
+
+			err := config.HostKeyCallback(hostname, remote, key)
+
+			mu.Lock()
+			if !done && !fired {
+				timer.Reset(config.Timeout)
+			}
+			mu.Unlock()
+			return err
 		}
 	}
 
 	sshConn, chans, reqs, err := ssh.NewClientConn(conn, addr, &cfg)
-	if !timer.Stop() {
-		// The timer closed conn
+
+	mu.Lock()
+	done = true
+	timer.Stop()
+	closed := fired
+	mu.Unlock()
+
+	if closed {
 		if err == nil {
 			_ = sshConn.Close()
 		}

@@ -715,3 +715,41 @@ func TestHandshakeTimeoutSkipsHostKeyCheck(t *testing.T) {
 	}
 	_ = client.Close()
 }
+
+// The host key is checked again on each re-key, after the handshake, which
+// the handshake's timeout doesn't touch
+func TestHandshakeTimeoutAllowsRekeys(t *testing.T) {
+	_, pub, priv := writeKey(t, "")
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := startSSHServer(t, pub)
+	var checks atomic.Int64
+	config := &ssh.ClientConfig{
+		Config:  ssh.Config{RekeyThreshold: 256},
+		User:    "test",
+		Auth:    []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		Timeout: 5 * time.Second,
+		HostKeyCallback: func(string, net.Addr, ssh.PublicKey) error {
+			checks.Add(1)
+			return nil
+		},
+	}
+	client, err := dialSSH("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	// Each request is more than the threshold, so the connection re-keys
+	payload := bytes.Repeat([]byte("x"), 512)
+	for i := range 20 {
+		if _, _, err := client.SendRequest("test@sake", true, payload); err != nil {
+			t.Fatalf("request %d failed: %v", i, err)
+		}
+	}
+	if checks.Load() < 2 {
+		t.Fatalf("the host key was checked %d times, want a re-key", checks.Load())
+	}
+}
