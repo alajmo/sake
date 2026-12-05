@@ -753,3 +753,53 @@ func TestHandshakeTimeoutAllowsRekeys(t *testing.T) {
 		t.Fatalf("the host key was checked %d times, want a re-key", checks.Load())
 	}
 }
+
+// slowFirstRead delays the first read of a connection
+type slowFirstRead struct {
+	net.Conn
+	delay time.Duration
+	once  sync.Once
+}
+
+func (c *slowFirstRead) Read(p []byte) (int, error) {
+	c.once.Do(func() { time.Sleep(c.delay) })
+	return c.Conn.Read(p)
+}
+
+// Pausing the timeout for the host key check keeps the time spent before
+// it, so the handshake times out when the time before and after it adds up
+func TestHandshakeTimeoutKeepsTimeSpent(t *testing.T) {
+	_, pub, priv := writeKey(t, "")
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(int(startSSHServer(t, pub))))
+	connect := func(after time.Duration) error {
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		config := &ssh.ClientConfig{
+			User:            "test",
+			Timeout:         time.Second,
+			HostKeyCallback: func(string, net.Addr, ssh.PublicKey) error { return nil },
+			Auth: []ssh.AuthMethod{ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
+				time.Sleep(after)
+				return []ssh.Signer{signer}, nil
+			})},
+		}
+		client, err := newClientConn(&slowFirstRead{Conn: conn, delay: 600 * time.Millisecond}, addr, config)
+		if err == nil {
+			_ = client.Close()
+		}
+		return err
+	}
+
+	if err := connect(0); err != nil {
+		t.Fatalf("a handshake within the timeout fails: %v", err)
+	}
+	if err := connect(600 * time.Millisecond); err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("a handshake taking 1.2s of a 1s timeout gives %v, want a timeout", err)
+	}
+}

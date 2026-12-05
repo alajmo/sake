@@ -248,23 +248,39 @@ func newClientConn(conn net.Conn, addr string, config *ssh.ClientConfig) (*ssh.C
 		return ssh.NewClient(sshConn, chans, reqs), nil
 	}
 
-	// A connection through a bastion has no deadlines, so close it instead.
-	// done marks the handshake over, after which the timer does nothing, and
-	// fired that the timer closed conn.
+	// A connection through a bastion has no deadlines, so a timer closes it
+	// instead. The timer pauses while the host key is checked, keeping the time
+	// left. done marks the handshake over, fired that the timer closed conn, and
+	// gen invalidates a timer callback that already started when the timer is
+	// paused.
 	var mu sync.Mutex
 	var done, fired bool
-	timer := time.AfterFunc(config.Timeout, func() {
-		mu.Lock()
-		defer mu.Unlock()
-		if !done {
-			fired = true
-			_ = conn.Close()
-		}
-	})
+	var gen int
+	var timer *time.Timer
+	var armed time.Time
+	remaining := config.Timeout
 	timedOut := fmt.Errorf("ssh: handshake with %s timed out after %s", addr, config.Timeout)
 
-	// The timer stops while the host key is checked. It's checked again on
-	// each re-key of the connection, after the handshake.
+	// arm starts the timer for the time left; mu is held
+	arm := func() {
+		gen++
+		g := gen
+		armed = time.Now()
+		timer = time.AfterFunc(remaining, func() {
+			mu.Lock()
+			defer mu.Unlock()
+			if !done && g == gen {
+				fired = true
+				_ = conn.Close()
+			}
+		})
+	}
+	mu.Lock()
+	arm()
+	mu.Unlock()
+
+	// The host key is checked again on each re-key of the connection, after
+	// the handshake, when the timer is done with
 	cfg := *config
 	if config.HostKeyCallback != nil {
 		cfg.HostKeyCallback = func(hostname string, remote net.Addr, key ssh.PublicKey) error {
@@ -278,13 +294,21 @@ func newClientConn(conn net.Conn, addr string, config *ssh.ClientConfig) (*ssh.C
 				return timedOut
 			}
 			timer.Stop()
+			gen++
+			remaining -= time.Since(armed)
+			if remaining <= 0 {
+				fired = true
+				_ = conn.Close()
+				mu.Unlock()
+				return timedOut
+			}
 			mu.Unlock()
 
 			err := config.HostKeyCallback(hostname, remote, key)
 
 			mu.Lock()
 			if !done && !fired {
-				timer.Reset(config.Timeout)
+				arm()
 			}
 			mu.Unlock()
 			return err
