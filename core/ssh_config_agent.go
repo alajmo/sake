@@ -2,22 +2,38 @@ package core
 
 import (
 	"bytes"
+	"cmp"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
 )
 
+// SSHTarget is what a Host or Match section of an ssh config is matched
+// against
+type SSHTarget struct {
+	// The host as written, before HostName replaces it, which Host patterns
+	// and Match originalhost match
+	Host string
+	// The host after HostName, which Match host matches, Host if empty
+	HostName string
+	// The remote user, which Match user matches
+	User string
+}
+
+// condition reports whether a section applies to a target
+type condition func(target SSHTarget) bool
+
 // agentSection is a Host or Match section of an ssh config, with the
 // IdentityAgent it sets
 type agentSection struct {
-	// Each list must match the host: the section's own patterns, and those of
-	// the sections that Include it. A list matches if one of its patterns
-	// does and none of its negated (!) ones does.
-	conditions [][]string
-	// A Match section, which never applies, as its criteria aren't evaluated,
-	// unless it's Match all
-	match bool
+	// Each must hold: the section's own, and those of the sections that
+	// Include it
+	conditions []condition
+	// A Match section with a criterion that isn't evaluated, like exec,
+	// which never applies
+	skipped bool
 	// The first IdentityAgent of the section
 	agent string
 }
@@ -28,7 +44,7 @@ type agentSection struct {
 // sections lets a host's own section win. An Include it can't read is
 // skipped, so the agent never fails the parse, and at worst a server uses
 // SSH_AUTH_SOCK.
-func scanAgents(content []byte, conditions [][]string, in *includes) []agentSection {
+func scanAgents(content []byte, conditions []condition, in *includes) []agentSection {
 	var sections []agentSection
 	current := agentSection{conditions: conditions}
 	flush := func() {
@@ -42,11 +58,14 @@ func scanAgents(content []byte, conditions [][]string, in *includes) []agentSect
 		switch key {
 		case "host":
 			flush()
-			current = agentSection{conditions: appendCondition(conditions, configFields(args))}
+			patterns := configFields(args)
+			current = agentSection{conditions: appendCondition(conditions, func(target SSHTarget) bool {
+				return matchPatternList(patterns, target.Host, true)
+			})}
 		case "match":
 			flush()
-			all := strings.EqualFold(strings.TrimSpace(args), "all")
-			current = agentSection{conditions: appendCondition(conditions, []string{"*"}), match: !all}
+			match, ok := matchCondition(configFields(args))
+			current = agentSection{conditions: appendCondition(conditions, match), skipped: !ok}
 		case "identityagent":
 			if current.agent == "" {
 				if fields := configFields(args); len(fields) > 0 {
@@ -54,7 +73,7 @@ func scanAgents(content []byte, conditions [][]string, in *includes) []agentSect
 				}
 			}
 		case "include":
-			if current.match {
+			if current.skipped {
 				continue
 			}
 			// The included sections only apply where this section does
@@ -63,15 +82,68 @@ func scanAgents(content []byte, conditions [][]string, in *includes) []agentSect
 				sections = append(sections, scanAgents(included, current.conditions, in)...)
 			})
 			// The lines after the Include belong to this section again
-			current = agentSection{conditions: current.conditions, match: current.match}
+			current = agentSection{conditions: current.conditions, skipped: current.skipped}
 		}
 	}
 	flush()
 	return sections
 }
 
-func appendCondition(conditions [][]string, patterns []string) [][]string {
-	return append(append([][]string{}, conditions...), patterns)
+func appendCondition(conditions []condition, c condition) []condition {
+	return append(slices.Clone(conditions), c)
+}
+
+// matchCondition returns the condition of a Match line's criteria, which
+// must all hold, and false if one of them isn't evaluated. These are all,
+// host (the HostName), originalhost (the host as written), user and
+// localuser, each with a comma-separated pattern list and negated with !.
+// The others, like exec, canonical and final, aren't.
+func matchCondition(args []string) (condition, bool) {
+	var criteria []condition
+	for i := 0; i < len(args); i++ {
+		name := strings.ToLower(args[i])
+		negated := strings.HasPrefix(name, "!")
+		name = strings.TrimPrefix(name, "!")
+		if name == "all" {
+			continue
+		}
+
+		if i+1 >= len(args) {
+			return nil, false
+		}
+		i++
+		patterns := strings.Split(args[i], ",")
+		var c condition
+		switch name {
+		case "host":
+			c = func(t SSHTarget) bool { return matchPatternList(patterns, cmp.Or(t.HostName, t.Host), true) }
+		case "originalhost":
+			c = func(t SSHTarget) bool { return matchPatternList(patterns, t.Host, true) }
+		case "user":
+			c = func(t SSHTarget) bool { return matchPatternList(patterns, t.User, false) }
+		case "localuser":
+			c = func(SSHTarget) bool {
+				u, err := user.Current()
+				return err == nil && matchPatternList(patterns, u.Username, false)
+			}
+		default:
+			return nil, false
+		}
+		if negated {
+			matched := c
+			c = func(t SSHTarget) bool { return !matched(t) }
+		}
+		criteria = append(criteria, c)
+	}
+
+	return func(t SSHTarget) bool {
+		for _, c := range criteria {
+			if !c(t) {
+				return false
+			}
+		}
+		return true
+	}, true
 }
 
 // maxIncludeDepth is how deep ssh follows Include
@@ -198,26 +270,31 @@ func configFields(args string) []string {
 	return fields
 }
 
-// matchesHost reports whether the section applies to host
-func (s agentSection) matchesHost(host string) bool {
-	if s.match {
+// matches reports whether the section applies to target
+func (s agentSection) matches(target SSHTarget) bool {
+	if s.skipped {
 		return false
 	}
-	for _, patterns := range s.conditions {
-		if !matchPatternList(patterns, host) {
+	for _, c := range s.conditions {
+		if !c(target) {
 			return false
 		}
 	}
 	return true
 }
 
-// matchPatternList reports whether host matches one of the patterns and none
-// of the negated ones, ignoring case, as ssh matches Host patterns
-func matchPatternList(patterns []string, host string) bool {
-	host = strings.ToLower(host)
+// matchPatternList reports whether s matches one of the patterns and none of
+// the negated ones, ignoring case if fold is set, as ssh matches hosts
+func matchPatternList(patterns []string, s string, fold bool) bool {
+	host := s
+	if fold {
+		host = strings.ToLower(host)
+	}
 	matched := false
 	for _, pattern := range patterns {
-		pattern = strings.ToLower(pattern)
+		if fold {
+			pattern = strings.ToLower(pattern)
+		}
 		if negated := strings.HasPrefix(pattern, "!"); negated {
 			if matchPattern(pattern[1:], host) {
 				return false

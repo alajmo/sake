@@ -25,13 +25,19 @@ type SSHConfig struct {
 }
 
 // IdentityAgent returns the IdentityAgent ssh uses for host, the host as
-// written before HostName replaces it, or "" if none is set. Unlike the other
-// settings, it's read as ssh reads it: the first value of the sections that
-// match host, in the file's order, also from a wildcard section like Host *
-// for a host without a section of its own, and never from a Match section.
+// written before HostName replaces it, or "" if none is set
 func (c *SSHConfig) IdentityAgent(host string) string {
+	return c.IdentityAgentFor(SSHTarget{Host: host})
+}
+
+// IdentityAgentFor returns the IdentityAgent ssh uses for target, or "" if
+// none is set. Unlike the other settings, it's read as ssh reads it: the
+// first value of the sections that match, in the file's order, also from a
+// wildcard section like Host * for a host without a section of its own, and
+// from a Match block whose criteria are evaluated.
+func (c *SSHConfig) IdentityAgentFor(target SSHTarget) string {
 	for _, section := range c.agents {
-		if section.matchesHost(host) {
+		if section.matches(target) {
 			return section.agent
 		}
 	}

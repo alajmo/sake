@@ -313,3 +313,46 @@ func TestSSHConfigTrailingComment(t *testing.T) {
 		t.Errorf("configFields gives %q, want a # inside an argument or quotes kept", got)
 	}
 }
+
+// A Match block whose criteria are host, originalhost, user or localuser is
+// evaluated, as in ssh
+func TestSSHConfigIdentityAgentMatch(t *testing.T) {
+	content := `
+Match host *.work,!db.work
+  IdentityAgent /work.sock
+Match originalhost lab* user deploy
+  IdentityAgent /lab.sock
+Match !user root
+  IdentityAgent /notroot.sock
+Match exec "true" host *.exec
+  IdentityAgent /exec.sock
+Host *
+  IdentityAgent /b.sock
+`
+	config, err := parseSSHConfig(strings.NewReader(content), "config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		target SSHTarget
+		want   string
+	}{
+		// Match host matches the HostName, not the host as written
+		{SSHTarget{Host: "alias", HostName: "vm.work", User: "root"}, "/work.sock"},
+		{SSHTarget{Host: "vm.work", HostName: "10.0.0.1", User: "root"}, "/b.sock"},
+		{SSHTarget{Host: "db.work", User: "root"}, "/b.sock"},
+		// Match originalhost matches the host as written, and every
+		// criterion must hold
+		{SSHTarget{Host: "lab1", HostName: "10.0.0.2", User: "deploy"}, "/lab.sock"},
+		{SSHTarget{Host: "lab1", HostName: "10.0.0.2", User: "root"}, "/b.sock"},
+		// A negated criterion
+		{SSHTarget{Host: "other", User: "admin"}, "/notroot.sock"},
+		// A block with a criterion that isn't evaluated never applies
+		{SSHTarget{Host: "vm.exec", User: "root"}, "/b.sock"},
+	}
+	for _, tt := range tests {
+		if got := config.IdentityAgentFor(tt.target); got != tt.want {
+			t.Errorf("IdentityAgentFor(%+v) = %q, want %q", tt.target, got, tt.want)
+		}
+	}
+}

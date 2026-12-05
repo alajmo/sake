@@ -654,10 +654,15 @@ func ParseServers(
 
 	var errConnects []ErrConnect
 	for i := range *servers {
-		// Looked up by the host as written, before HostName replaces it, as
-		// ssh matches Host sections
-		(*servers)[i].IdentityAgent = sshConfig.IdentityAgent((*servers)[i].Host)
 		serv := cfg[(*servers)[i].Host]
+		// Looked up by the host as written, before HostName replaces it, as
+		// ssh matches Host sections, and by the HostName and user, which
+		// Match host and Match user match
+		(*servers)[i].IdentityAgent = sshConfig.IdentityAgentFor(core.SSHTarget{
+			Host:     (*servers)[i].Host,
+			HostName: serv.HostName,
+			User:     cmp.Or(serv.User, (*servers)[i].User),
+		})
 		// Bastion resolve, for instance, host: server-1 has an entry in ssh config
 		// that has ProxyJump, ProxyJump alias or if in sake it has a bastion: server-1
 		//  1. proxyjump alias

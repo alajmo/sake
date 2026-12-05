@@ -1186,3 +1186,25 @@ func TestSetClientsRefusedReasonNamesAgent(t *testing.T) {
 		t.Errorf("unreachable servers are %+v, want remote, refused, with the agent's error", unreachable)
 	}
 }
+
+// ParseServers matches Match host against the HostName, and Match user
+// against the user from the ssh config, else from sake
+func TestParseServersMatchesHostNameAndUser(t *testing.T) {
+	sshConfig := filepath.Join(t.TempDir(), "config")
+	content := "Host alias\n  HostName vm.work\n  User deploy\n\nMatch host *.work user deploy\n  IdentityAgent /work.sock\nMatch user admin\n  IdentityAgent /admin.sock\n"
+	if err := os.WriteFile(sshConfig, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	servers := []dao.Server{
+		{Name: "alias", Host: "alias", Port: 22, User: "root"},
+		{Name: "admin", Host: "10.0.0.1", Port: 22, User: "admin"},
+	}
+	if _, err := ParseServers(&sshConfig, &servers, &core.RunFlags{}, "inventory"); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"/work.sock", "/admin.sock"} {
+		if got := servers[i].IdentityAgent; got != want {
+			t.Errorf("%s has IdentityAgent %q, want %q", servers[i].Name, got, want)
+		}
+	}
+}
