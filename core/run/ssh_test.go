@@ -403,3 +403,26 @@ func TestCancelDoesntWaitForStops(t *testing.T) {
 		t.Fatal("Cancel waits for a stop that blocks")
 	}
 }
+
+// When reading the answer fails (stdin is closed), the prompt is unlocked
+// for the next unknown host instead of blocking it forever
+func TestAskIsHostTrustedUnlocksOnReadError(t *testing.T) {
+	_, key, _ := writeKey(t, "")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+	stdin := os.Stdin
+	os.Stdin = r
+	t.Cleanup(func() { os.Stdin = stdin; _ = r.Close() })
+
+	var mu sync.Mutex
+	if askIsHostTrusted("a", key, &mu) {
+		t.Fatal("trusted a host without an answer")
+	}
+	if !mu.TryLock() {
+		t.Fatal("the prompt stays locked after a failed read")
+	}
+	mu.Unlock()
+}

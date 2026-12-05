@@ -312,6 +312,7 @@ func CheckKnownHost(host string, remote net.Addr, key ssh.PublicKey, knownFile s
 
 func askIsHostTrusted(host string, key ssh.PublicKey, mu *sync.Mutex) bool {
 	mu.Lock()
+	defer mu.Unlock()
 
 	reader := bufio.NewReader(os.Stdin)
 
@@ -322,8 +323,6 @@ func askIsHostTrusted(host string, key ssh.PublicKey, mu *sync.Mutex) bool {
 	if err != nil {
 		return false
 	}
-
-	mu.Unlock()
 
 	return strings.ToLower(strings.TrimSpace(a)) == "yes" || strings.ToLower(strings.TrimSpace(a)) == "y"
 }
