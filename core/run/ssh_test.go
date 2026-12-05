@@ -853,6 +853,7 @@ func TestAgentSocket(t *testing.T) {
 	t.Setenv("HOME", "/home/test")
 	t.Setenv("SSH_AUTH_SOCK", "/run/agent.sock")
 	t.Setenv("OTHER_SOCK", "/run/other.sock")
+	server := dao.Server{Host: "db.lab", User: "deploy", Port: 2222}
 
 	tests := []struct {
 		identityAgent string
@@ -863,17 +864,29 @@ func TestAgentSocket(t *testing.T) {
 		{"none", ""},
 		{"$OTHER_SOCK", "/run/other.sock"},
 		{"${OTHER_SOCK}", "/run/other.sock"},
-		{"$UNSET_SOCK", ""},
 		{"/run/1password.sock", "/run/1password.sock"},
 		{"~/Library/Group Containers/1password/agent.sock", "/home/test/Library/Group Containers/1password/agent.sock"},
 		{"${HOME}/.1password/agent.sock", "/home/test/.1password/agent.sock"},
+		{"%d/.1password/agent.sock", "/home/test/.1password/agent.sock"},
+		{"/run/%r@%h:%p.sock", "/run/deploy@db.lab:2222.sock"},
+		{"/run/100%%.sock", "/run/100%.sock"},
 	}
 	for _, tt := range tests {
-		got, err := agentSocket(tt.identityAgent)
+		server.IdentityAgent = tt.identityAgent
+		got, err := agentSocket(server)
 		if err != nil {
 			t.Errorf("agentSocket(%q) returned %v", tt.identityAgent, err)
 		} else if got != tt.want {
 			t.Errorf("agentSocket(%q) = %q, want %q", tt.identityAgent, got, tt.want)
+		}
+	}
+
+	// As in ssh, an unset variable or an unknown token is an error, instead
+	// of a path that was never written
+	for _, identityAgent := range []string{"$UNSET_SOCK", "${UNSET_DIR}/agent.sock", "%C/agent.sock", "/run/agent%"} {
+		server.IdentityAgent = identityAgent
+		if got, err := agentSocket(server); err == nil {
+			t.Errorf("agentSocket(%q) = %q, want an error", identityAgent, got)
 		}
 	}
 }
@@ -989,5 +1002,67 @@ func TestSetClientsWithoutReachableAgent(t *testing.T) {
 	}
 	if len(unreachable) != 2 {
 		t.Errorf("unreachable servers are %+v, want the two with only the agent", unreachable)
+	}
+}
+
+// writePubFile writes the .pub file next to an identity file, by which a key
+// in the agent is matched to it
+func writePubFile(t *testing.T, identity string, pub ssh.PublicKey) *string {
+	t.Helper()
+	pubFile := identity + ".pub"
+	if err := os.WriteFile(pubFile, ssh.MarshalAuthorizedKey(pub), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return &pubFile
+}
+
+// A key found in one server's agent isn't used by another server with the
+// same identity file, which has another agent or none
+func TestSetClientsKeepsAgentKeysPerServer(t *testing.T) {
+	identity, pub, priv := writeKey(t, "secret")
+	pubFile := writePubFile(t, identity, pub)
+	startAgent(t, priv)
+	sock := os.Getenv("SSH_AUTH_SOCK")
+
+	port := startSSHServer(t, pub)
+	servers := []dao.Server{
+		{Name: "agent", Host: "127.0.0.1", Port: port, User: "test", IdentityFile: &identity, PubFile: pubFile, IdentityAgent: sock},
+		{Name: "no-agent", Host: "127.0.0.1", Port: port, User: "test", IdentityFile: &identity, PubFile: pubFile, IdentityAgent: "none"},
+	}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	runner := &Run{Servers: servers, Task: task, Config: dao.Config{DefaultTimeout: 5, DisableVerifyHost: true}, NoPrompt: true}
+
+	numClients := len(servers) * 2
+	unreachable, err := runner.SetClients(task, &core.RunFlags{}, numClients, make(chan Client, numClients), make(chan ErrConnect, numClients))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(runner.CleanupClients)
+
+	if _, ok := runner.RemoteClients["agent"]; !ok {
+		t.Errorf("the server doesn't connect with its agent's key, unreachable servers are %+v", unreachable)
+	}
+	if len(unreachable) != 1 || unreachable[0].Name != "no-agent" || !strings.Contains(unreachable[0].Reason, "needs a passphrase") {
+		t.Errorf("unreachable servers are %+v, want no-agent, whose key needs a passphrase", unreachable)
+	}
+}
+
+// A server whose agent can't be reached and whose key needs a passphrase is
+// unreachable with both reasons
+func TestSetClientsPassphraseReasonNamesAgent(t *testing.T) {
+	identity, pub, _ := writeKey(t, "secret")
+	dead := filepath.Join(t.TempDir(), "agent.sock")
+	servers := []dao.Server{{Name: "remote", Host: "127.0.0.1", Port: startSSHServer(t, pub), User: "test", IdentityFile: &identity, IdentityAgent: dead}}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	runner := &Run{Servers: servers, Task: task, Config: dao.Config{DefaultTimeout: 5, DisableVerifyHost: true}, NoPrompt: true}
+
+	unreachable, err := runner.SetClients(task, &core.RunFlags{}, 2, make(chan Client, 2), make(chan ErrConnect, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(runner.CleanupClients)
+
+	if len(unreachable) != 1 || !strings.Contains(unreachable[0].Reason, "needs a passphrase") || !strings.Contains(unreachable[0].Reason, dead) {
+		t.Errorf("unreachable servers are %+v, want remote, with the passphrase and the agent", unreachable)
 	}
 }

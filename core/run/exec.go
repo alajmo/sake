@@ -310,7 +310,7 @@ func (run *Run) RunTask(
 type Signers struct {
 	agents     map[string][]ssh.Signer   // server name -> the keys of its ssh-agent
 	identities map[string]ssh.Signer     // identityFile -> signer
-	passwords    map[string]ssh.AuthMethod // password -> signer
+	passwords  map[string]ssh.AuthMethod // password -> signer
 }
 
 // SetClients establishes connection to server
@@ -471,6 +471,7 @@ func (run *Run) SetClients(
 	// signing when they're closed.
 	agentKeys := make(map[string][]ssh.Signer) // socket -> keys
 	agentErrs := make(map[string]error)        // socket -> why it can't be used
+	serverAgentErrs := make(map[string]error)  // server name -> why its agent can't be used
 	var closeAgents []func()
 	defer func() {
 		for _, closeAgent := range closeAgents {
@@ -481,7 +482,7 @@ func (run *Run) SetClients(
 		if server.Local {
 			continue
 		}
-		sock, err := agentSocket(server.IdentityAgent)
+		sock, err := agentSocket(server)
 		if err == nil && sock != "" {
 			if _, opened := agentKeys[sock]; !opened && agentErrs[sock] == nil {
 				keys, closeAgent, dialErr := getAgentSigners(sock)
@@ -494,6 +495,10 @@ func (run *Run) SetClients(
 			}
 			signers.agents[server.Name] = agentKeys[sock]
 			err = agentErrs[sock]
+		}
+
+		if err != nil {
+			serverAgentErrs[server.Name] = err
 		}
 
 		// Without its agent a server still connects with its identity file
@@ -529,13 +534,17 @@ func (run *Run) SetClients(
 				passphraseErrs[server.Name] = err
 				continue
 			}
+			reason := err.Error()
+			if agentErr := serverAgentErrs[server.Name]; agentErr != nil {
+				reason += "; " + agentErr.Error()
+			}
 			skipRemote[server.Name] = true
 			noSigner = append(noSigner, ErrConnect{
 				Name:   server.Name,
 				User:   server.User,
 				Host:   server.Host,
 				Port:   server.Port,
-				Reason: err.Error(),
+				Reason: reason,
 			})
 			continue
 		}
@@ -1102,9 +1111,11 @@ func populateSigners(ctx context.Context, server dao.Server, signers *Signers, n
 			return err
 		}
 
+		// The server signs with its agent's keys, so the key isn't loaded.
+		// It's not kept with the identity file either, as another server with
+		// the same identity file can use another agent, or none.
 		for _, key := range signers.agents[server.Name] {
 			if ssh.FingerprintSHA256(key.PublicKey()) == fp {
-				signers.identities[*server.IdentityFile] = key
 				return nil
 			}
 		}

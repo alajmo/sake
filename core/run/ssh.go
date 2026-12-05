@@ -9,7 +9,8 @@ import (
 	"io"
 	"net"
 	"os"
-	"regexp"
+	"os/user"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -21,7 +22,6 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 	"golang.org/x/term"
 
-	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
 )
 
@@ -568,37 +568,114 @@ func shellQuote(s string) string {
 	return `'` + strings.ReplaceAll(s, `'`, `'\''`) + `'`
 }
 
-// agentSocket returns the socket of the ssh-agent for an IdentityAgent from the
-// ssh config, read as ssh does, or "" for no agent. Without an IdentityAgent
-// it's SSH_AUTH_SOCK.
+// agentSocket returns the socket of the ssh-agent for server's IdentityAgent
+// from the ssh config, read as ssh does, or "" for no agent. Without an
+// IdentityAgent it's SSH_AUTH_SOCK.
 //
 //   - none: no agent
 //   - SSH_AUTH_SOCK: SSH_AUTH_SOCK
 //   - $VAR: the environment variable VAR
-//   - otherwise a path, where ~/ is the home directory and ${VAR} the
-//     environment variable VAR. The % tokens aren't supported.
-func agentSocket(identityAgent string) (string, error) {
+//   - otherwise a path, where ~ is the home directory, ${VAR} the environment
+//     variable VAR, and %d, %u, %i, %L, %l, %h, %r, %p and %% the tokens of
+//     ssh_config(5)
+func agentSocket(server dao.Server) (string, error) {
+	identityAgent := server.IdentityAgent
 	switch {
 	case identityAgent == "" || identityAgent == "SSH_AUTH_SOCK":
 		return os.Getenv("SSH_AUTH_SOCK"), nil
 	case identityAgent == "none":
 		return "", nil
 	case strings.HasPrefix(identityAgent, "$") && !strings.HasPrefix(identityAgent, "${"):
-		return os.Getenv(identityAgent[1:]), nil
+		name := identityAgent[1:]
+		sock, found := os.LookupEnv(name)
+		if !found {
+			return "", fmt.Errorf("IdentityAgent %s: %s is not set", identityAgent, name)
+		}
+		return sock, nil
 	}
 
-	path := envRef.ReplaceAllStringFunc(identityAgent, func(ref string) string {
-		return os.Getenv(ref[2 : len(ref)-1])
-	})
-	path, err := core.ExpandPath(path)
+	path, err := expandAgentPath(identityAgent, server)
 	if err != nil {
-		return "", fmt.Errorf("IdentityAgent %q: %w", identityAgent, err)
+		return "", fmt.Errorf("IdentityAgent %s: %w", identityAgent, err)
 	}
 	return path, nil
 }
 
-// envRef is an environment variable in an ssh config value, like ${HOME}
-var envRef = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*\}`)
+// expandAgentPath expands ~, ${VAR} and the % tokens in an IdentityAgent path
+func expandAgentPath(identityAgent string, server dao.Server) (string, error) {
+	path := identityAgent
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		path = home + strings.TrimPrefix(path, "~")
+	}
+
+	var b strings.Builder
+	for i := 0; i < len(path); i++ {
+		switch {
+		case path[i] == '%' && i+1 < len(path):
+			i++
+			value, err := agentToken(path[i], server)
+			if err != nil {
+				return "", err
+			}
+			b.WriteString(value)
+		case path[i] == '%':
+			return "", errors.New("a % at the end")
+		case strings.HasPrefix(path[i:], "${"):
+			end := strings.IndexByte(path[i:], '}')
+			if end < 0 {
+				return "", errors.New("a ${ without }")
+			}
+			name := path[i+2 : i+end]
+			value, found := os.LookupEnv(name)
+			if !found {
+				return "", fmt.Errorf("%s is not set", name)
+			}
+			b.WriteString(value)
+			i += end
+		default:
+			b.WriteByte(path[i])
+		}
+	}
+	return b.String(), nil
+}
+
+// agentToken returns the value of the % token c in an IdentityAgent path
+func agentToken(c byte, server dao.Server) (string, error) {
+	switch c {
+	case '%':
+		return "%", nil
+	case 'd':
+		return os.UserHomeDir()
+	case 'u':
+		u, err := user.Current()
+		if err != nil {
+			return "", err
+		}
+		return u.Username, nil
+	case 'i':
+		return strconv.Itoa(os.Getuid()), nil
+	case 'l', 'L':
+		host, err := os.Hostname()
+		if err != nil {
+			return "", err
+		}
+		if c == 'L' {
+			host, _, _ = strings.Cut(host, ".")
+		}
+		return host, nil
+	case 'h':
+		return server.Host, nil
+	case 'r':
+		return server.User, nil
+	case 'p':
+		return strconv.Itoa(int(server.Port)), nil
+	}
+	return "", fmt.Errorf("the token %%%c isn't supported", c)
+}
 
 // getAgentSigners returns the keys of the ssh-agent at sockPath, and a func
 // that closes the connection to it. The signers sign through that connection,

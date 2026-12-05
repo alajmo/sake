@@ -4,7 +4,7 @@
 
 ### Fixes
 
-- Use the ssh-agent that `IdentityAgent` sets in the ssh config, like 1Password's, also from a `Host *` section, instead of only `SSH_AUTH_SOCK`. A quoted path, `~`, `${VAR}`, `$VAR`, `SSH_AUTH_SOCK` and `none` are read as ssh reads them
+- Use the ssh-agent that `IdentityAgent` sets in the ssh config, like 1Password's, instead of only `SSH_AUTH_SOCK`. It's read as ssh reads it: the first value of the matching `Host` sections in the file's order, also from `Host *` and `Include`d files, never from a `Match` block (except `Match all`), with `?` and `!` patterns, a quoted path, `~`, `${VAR}`, `$VAR`, the `%d`, `%u`, `%i`, `%L`, `%l`, `%h`, `%r`, `%p` tokens, `SSH_AUTH_SOCK` and `none`. An unset variable or an unknown token is an error for that server
 - An ssh-agent that can't be reached no longer fails the whole run: a server still connects with its `identity_file` or `password`, as with ssh, and one with neither is unreachable with the agent's error. The agent is only opened when a remote server uses it
 
 ## 0.16.0
