@@ -12,6 +12,7 @@
 - An `Include` with a glob in the ssh config, like `Include config.d/*`, is now read instead of skipped, so the hosts it defines get their `HostName`, `User`, `Port`, `IdentityFile` and `ProxyJump`
 - The settings of a `Match` block in the ssh config no longer join the `Host` section before it. `Match all` applies to every host, and other `Match` blocks are skipped, as sake doesn't evaluate their criteria for these settings
 - A bastion no longer uses the server's ssh-agent, but its own: `SSH_AUTH_SOCK`, or its host's `IdentityAgent`
+- An ssh-agent has `default_timeout` to connect and list its keys, where sake waited before. An agent that waits for the user first, like a locked agent app, can now time out: that server then connects without it
 
 ### Fixes
 
