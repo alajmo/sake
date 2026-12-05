@@ -141,18 +141,23 @@ func (c *SSHClient) Run(i int, env []string, workDir string, shell string, cmdSt
 	// Nothing writes to the command's stdin, so it gets EOF (sess.Stdin is
 	// nil) instead of waiting for input that never comes
 
+	// Wait and Close only see the session once it started, so close it here
+	// if it doesn't, or its channel stays open on the connection
 	c.Sessions[i].remoteStdout, err = sess.StdoutPipe()
 	if err != nil {
+		_ = sess.Close()
 		return err
 	}
 
 	c.Sessions[i].remoteStderr, err = sess.StderrPipe()
 	if err != nil {
+		_ = sess.Close()
 		return err
 	}
 
 	// Start the remote command.
 	if err := sess.Start(remoteCmdString(env, workDir, shell, cmdStr)); err != nil {
+		_ = sess.Close()
 		return err
 	}
 

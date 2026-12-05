@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -425,4 +426,89 @@ func TestAskIsHostTrustedUnlocksOnReadError(t *testing.T) {
 		t.Fatal("the prompt stays locked after a failed read")
 	}
 	mu.Unlock()
+}
+
+// connectRefusingServer connects to an in-process SSH server that opens
+// sessions but refuses to run commands in them, and returns the client and
+// the number of sessions open on the server
+func connectRefusingServer(t *testing.T) (*ssh.Client, func() int64) {
+	t.Helper()
+	_, hostKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostSigner, err := ssh.NewSignerFromKey(hostKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := &ssh.ServerConfig{NoClientAuth: true}
+	config.AddHostKey(hostSigner)
+
+	var open atomic.Int64
+	// Both ends send their version first, so they can't use net.Pipe
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		serverConn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		t.Cleanup(func() { _ = serverConn.Close() })
+		_, chans, reqs, err := ssh.NewServerConn(serverConn, config)
+		if err != nil {
+			return
+		}
+		go ssh.DiscardRequests(reqs)
+		for newCh := range chans {
+			ch, chReqs, err := newCh.Accept()
+			if err != nil {
+				continue
+			}
+			open.Add(1)
+			go func() {
+				// Refuse exec; the requests end once the client closes the channel
+				for req := range chReqs {
+					_ = req.Reply(false, nil)
+				}
+				_ = ch.Close()
+				open.Add(-1)
+			}()
+		}
+	}()
+
+	clientConn, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, chans, reqs, err := ssh.NewClientConn(clientConn, "test", &ssh.ClientConfig{
+		User:            "test",
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := ssh.NewClient(conn, chans, reqs)
+	t.Cleanup(func() { _ = client.Close() })
+	return client, open.Load
+}
+
+// A command that fails to start closes its session
+func TestRunClosesSessionThatFailsToStart(t *testing.T) {
+	conn, openSessions := connectRefusingServer(t)
+	client := &SSHClient{conn: conn, Sessions: make([]SSHSession, 3)}
+
+	for i := range client.Sessions {
+		if err := client.Run(i, nil, "", "", "true"); err == nil {
+			t.Fatal("a refused command started")
+		}
+	}
+
+	for deadline := time.Now().Add(5 * time.Second); openSessions() > 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d sessions are still open", openSessions())
+		}
+	}
 }
