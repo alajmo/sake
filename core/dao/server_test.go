@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/alajmo/sake/core/test"
 )
 
@@ -254,5 +256,39 @@ func TestCreateInventoryServers(t *testing.T) {
 	servers[0].Bastions[0].User = "changed"
 	if servers[1].Bastions[0].User != "test" || parent.Bastions[0].User != "test" {
 		t.Error("inventory hosts share their bastions")
+	}
+}
+
+// Each host of a hosts: list or range gets its own bastions, as ParseServers
+// resolves a host's bastions in place
+func TestHostListsHaveOwnBastions(t *testing.T) {
+	content := `
+servers:
+  list:
+    hosts: [a@10.0.0.1, b@10.0.0.2]
+    bastion: jump
+  range:
+    hosts: 10.0.1.[1:2]
+    bastion: jump
+`
+	c := ConfigYAML{Path: "/tmp/sake.yaml", Dir: "/tmp"}
+	if err := yaml.Unmarshal([]byte(content), &c); err != nil {
+		t.Fatal(err)
+	}
+	servers, errs := c.ParseServersYAML()
+	for _, e := range errs {
+		if len(e.Errors) > 0 {
+			t.Fatal(e.Errors)
+		}
+	}
+	if len(servers) != 4 {
+		t.Fatalf("got %d servers, want 4", len(servers))
+	}
+
+	for _, group := range [][]Server{servers[:2], servers[2:]} {
+		group[0].Bastions[0].User = "changed"
+		if got := group[1].Bastions[0].User; got == "changed" {
+			t.Errorf("%s shares its bastions with %s", group[1].Name, group[0].Name)
+		}
 	}
 }

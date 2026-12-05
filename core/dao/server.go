@@ -347,6 +347,8 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 				}...)
 				serverEnvs = append(serverEnvs, envs...)
 
+				// Each host gets its own bastions, as ParseServers resolves
+				// a host's bastions in place
 				hServer := &Server{
 					Name:         fmt.Sprintf("%s-%d", c.Servers.Content[i].Value, k),
 					Group:        c.Servers.Content[i].Value,
@@ -360,7 +362,7 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 					LocalDir:     localDir,
 					RemoteDir:    remoteDir,
 					Envs:         serverEnvs,
-					Bastions:     bastions,
+					Bastions:     slices.Clone(bastions),
 					IdentityFile: identityFile,
 					PubFile:      pubKeyFile,
 					Password:     password,
@@ -395,6 +397,8 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 				}...)
 				serverEnvs = append(serverEnvs, envs...)
 
+				// Each host gets its own bastions, as ParseServers resolves
+				// a host's bastions in place
 				hServer := &Server{
 					Name:         fmt.Sprintf("%s-%d", c.Servers.Content[i].Value, k),
 					Group:        c.Servers.Content[i].Value,
@@ -408,7 +412,7 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 					LocalDir:     localDir,
 					RemoteDir:    remoteDir,
 					Envs:         serverEnvs,
-					Bastions:     bastions,
+					Bastions:     slices.Clone(bastions),
 					IdentityFile: identityFile,
 					PubFile:      pubKeyFile,
 					Password:     password,
