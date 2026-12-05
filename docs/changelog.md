@@ -28,7 +28,7 @@
 - Fix a panic on `~` in `identity_file` or `known_hosts_file` when `$HOME` is unset
 - Fix inventory hosts all getting the last host's `S_HOST`, `S_USER` and `S_PORT`
 - Fix inventory hosts not connecting through their server's `bastion`
-- Fix a local `shell` with more than one flag, like `bash -e -c`
+- Fix a local `shell` with more than one flag, like `bash -e -c`. A local `shell` is now split into words as a shell would, as a remote one already was, so quote a path with spaces: `shell: sh '/opt/my tools/wrap.sh'`
 - Fix a `tty: true` task's `env` not overriding the user's environment
 - Fix `sake run` hanging when reading a host key answer fails
 - Fix `sake run` asking for the passphrase of a key that a local server doesn't use

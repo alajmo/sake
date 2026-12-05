@@ -258,3 +258,25 @@ func TestLocalShellWithoutProgram(t *testing.T) {
 		t.Fatal("a command started with a blank shell")
 	}
 }
+
+// A quoted path with spaces in the shell is one argument, as on a remote
+// server, whose shell parses the setting
+func TestLocalShellQuotedPathWithSpaces(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "my wrapper.sh")
+	if err := os.WriteFile(script, []byte("echo \"wrapped: $1\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	client := &LocalhostClient{Sessions: []LocalSession{{}}}
+	if err := client.Run(0, nil, "", "sh '"+script+"'", "hi"); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := io.ReadAll(client.Stdout(0))
+	stderr, _ := io.ReadAll(client.Stderr(0))
+	if err := client.Wait(0); err != nil {
+		t.Fatalf("the quoted shell failed: %v: %s", err, stderr)
+	}
+	if string(out) != "wrapped: hi\n" {
+		t.Errorf("printed %q, want %q", out, "wrapped: hi\n")
+	}
+}

@@ -119,9 +119,9 @@ func (c *LocalhostClient) Run(i int, env []string, workDir string, shell string,
 
 	// The program and its arguments are resolved from cmd.Dir, so make relative
 	// paths absolute to resolve them from where sake was started.
-	args := strings.Fields(shell)
-	if len(args) == 0 {
-		return fmt.Errorf("the shell %q has no program", shell)
+	args, err := core.SplitShell(shell)
+	if err != nil {
+		return err
 	}
 	shellProgram := args[0]
 	if filepath.Base(shellProgram) != shellProgram {
