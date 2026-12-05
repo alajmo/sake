@@ -260,17 +260,33 @@ func parseInternal(r io.Reader, cfg string, in *includes) (*hostinfoMap, error) 
 					return nil, fmt.Errorf("%s: invalid node on app %q: %q", cfg, name, node)
 				}
 
+				// A value may be quoted, like a path with a blank, and a
+				// trailing comment isn't part of it, as in ssh
+				arg := func() (string, error) {
+					if fields := configFields(value); len(fields) > 0 {
+						return fields[0], nil
+					}
+					return "", fmt.Errorf("%s: invalid node on app %q: %q", cfg, name, node)
+				}
+
 				switch key {
-				case "hostname":
-					info.HostName = value
-				case "user":
-					info.User = value
-				case "port":
-					info.Port = value
-				case "proxyjump":
-					info.ProxyJump = value
-				case "identityfile":
-					info.IdentityFiles = append(info.IdentityFiles, value)
+				case "hostname", "user", "port", "proxyjump", "identityfile":
+					a, err := arg()
+					if err != nil {
+						return nil, err
+					}
+					switch key {
+					case "hostname":
+						info.HostName = a
+					case "user":
+						info.User = a
+					case "port":
+						info.Port = a
+					case "proxyjump":
+						info.ProxyJump = a
+					case "identityfile":
+						info.IdentityFiles = append(info.IdentityFiles, a)
+					}
 				case "forwardagent": // not used
 					info.ForwardAgent = value
 				case "requesttty": // not used

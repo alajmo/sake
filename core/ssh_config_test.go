@@ -362,3 +362,17 @@ Host *
 		}
 	}
 }
+
+// A quoted value is read without its quotes, and a trailing comment isn't
+// part of a value, as in ssh
+func TestSSHConfigQuotedValues(t *testing.T) {
+	content := "Host a\n  IdentityFile \"~/.ssh/my key\"\n  User \"root\" # admin\n  HostName 10.0.0.1 # lab\n  Port 2222\n"
+	config, err := parseSSHConfig(strings.NewReader(content), "config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := config.Hosts["a"]
+	if !slices.Equal(a.IdentityFiles, []string{"~/.ssh/my key"}) || a.User != "root" || a.HostName != "10.0.0.1" || a.Port != "2222" {
+		t.Errorf("host a is %+v, want the identity file ~/.ssh/my key, user root and host name 10.0.0.1", a)
+	}
+}

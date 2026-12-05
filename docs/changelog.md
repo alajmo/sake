@@ -17,6 +17,7 @@
 ### Fixes
 
 - Fix `Key=value` and `Key = value` lines in the ssh config, which gave the value `= value`, like the user `= root`
+- Fix quoted values in the ssh config keeping their quotes, like `IdentityFile "~/.ssh/my key"`, and a trailing comment joining a value, like `User root # admin`
 - Fix a relative `Include` in the ssh config, like `Include config.d/work`, failing the parse, as it was opened from the current directory: it's read from `~/.ssh`, or `/etc/ssh` for a config there, as ssh does. An `Include` that can't be read or parsed is skipped, and an `Include` loop ends
 - Fix an ssh-agent that never answers hanging the run: connecting to it and listing its keys take at most `default_timeout`
 - Fix "too many authentication failures" when the ssh-agent holds many keys: a server's `identity_file` key is offered first, as ssh does
