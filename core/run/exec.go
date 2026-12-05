@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -485,7 +486,7 @@ func (run *Run) SetClients(
 		sock, err := agentSocket(server)
 		if err == nil && sock != "" {
 			if _, opened := agentKeys[sock]; !opened && agentErrs[sock] == nil {
-				keys, closeAgent, dialErr := getAgentSigners(sock)
+				keys, closeAgent, dialErr := getAgentSigners(sock, time.Duration(run.Config.DefaultTimeout)*time.Second)
 				if dialErr != nil {
 					agentErrs[sock] = fmt.Errorf("ssh-agent: %w", dialErr)
 				} else {

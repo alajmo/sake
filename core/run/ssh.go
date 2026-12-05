@@ -679,16 +679,30 @@ func agentToken(c byte, server dao.Server) (string, error) {
 
 // getAgentSigners returns the keys of the ssh-agent at sockPath, and a func
 // that closes the connection to it. The signers sign through that connection,
-// so close it once the SSH connections are made.
-func getAgentSigners(sockPath string) ([]ssh.Signer, func(), error) {
-	sock, err := net.Dial("unix", sockPath)
+// so close it once the SSH connections are made. Connecting and listing the
+// keys take at most timeout, if it's set, so an agent that never answers
+// doesn't hang the run.
+func getAgentSigners(sockPath string, timeout time.Duration) ([]ssh.Signer, func(), error) {
+	sock, err := net.DialTimeout("unix", sockPath, timeout)
 	if err != nil {
 		return []ssh.Signer{}, func() {}, err
 	}
 	closeSock := func() { _ = sock.Close() }
 
+	if timeout > 0 {
+		if err := sock.SetDeadline(time.Now().Add(timeout)); err != nil {
+			closeSock()
+			return nil, func() {}, err
+		}
+	}
 	s, err := agent.NewClient(sock).Signers()
 	if err != nil {
+		closeSock()
+		return nil, func() {}, err
+	}
+	// The keys sign through the connection when connecting to the servers,
+	// which has its own timeout
+	if err := sock.SetDeadline(time.Time{}); err != nil {
 		closeSock()
 		return nil, func() {}, err
 	}

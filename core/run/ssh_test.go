@@ -1066,3 +1066,73 @@ func TestSetClientsPassphraseReasonNamesAgent(t *testing.T) {
 		t.Errorf("unreachable servers are %+v, want remote, with the passphrase and the agent", unreachable)
 	}
 }
+
+// startSilentAgent serves a socket that accepts connections and never
+// answers, like a hung agent app, and returns its path
+func startSilentAgent(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "sake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "agent.sock")
+	listener, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var conns []net.Conn
+	var mu sync.Mutex
+	t.Cleanup(func() {
+		_ = listener.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, conn := range conns {
+			_ = conn.Close()
+		}
+	})
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			conns = append(conns, conn)
+			mu.Unlock()
+		}
+	}()
+	return sock
+}
+
+// An agent that never answers makes its servers unreachable once
+// default_timeout passes, instead of hanging the run
+func TestSetClientsAgentTimesOut(t *testing.T) {
+	_, pub, _ := writeKey(t, "")
+	sock := startSilentAgent(t)
+	servers := []dao.Server{{Name: "remote", Host: "127.0.0.1", Port: startSSHServer(t, pub), User: "test", IdentityAgent: sock}}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	runner := &Run{Servers: servers, Task: task, Config: dao.Config{DefaultTimeout: 1, DisableVerifyHost: true}, NoPrompt: true}
+
+	type result struct {
+		unreachable []ErrConnect
+		err         error
+	}
+	done := make(chan result, 1)
+	go func() {
+		unreachable, err := runner.SetClients(task, &core.RunFlags{}, 2, make(chan Client, 2), make(chan ErrConnect, 2))
+		done <- result{unreachable, err}
+	}()
+	select {
+	case r := <-done:
+		t.Cleanup(runner.CleanupClients)
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		if len(r.unreachable) != 1 || !strings.Contains(r.unreachable[0].Reason, "ssh-agent") {
+			t.Errorf("unreachable servers are %+v, want remote, with the agent's timeout", r.unreachable)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("an agent that never answers hangs the run")
+	}
+}
