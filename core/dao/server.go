@@ -249,28 +249,12 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 		var identityFile *string
 		// Same for all servers
 		if serverYAML.IdentityFile != nil {
-			iFile := os.ExpandEnv(*serverYAML.IdentityFile)
-			identityFile = &iFile
-
-			if strings.HasPrefix(*serverYAML.IdentityFile, "~/") {
-				// Expand tilde ~
-				home, err := os.UserHomeDir()
-				if err != nil {
-					panic(err)
-				}
-
-				iFile := filepath.Join(home, (*serverYAML.IdentityFile)[2:])
-				identityFile = &iFile
-			} else {
-				// Absolute filepath
-				if filepath.IsAbs(*serverYAML.IdentityFile) {
-					iFile = *serverYAML.IdentityFile
-				} else {
-					// Relative filepath
-					f := filepath.Join(c.Dir, *serverYAML.IdentityFile)
-					iFile = f
-				}
+			iFile, err := expandPath(*serverYAML.IdentityFile, c.Dir)
+			if err != nil {
+				serverErrors[j].Errors = append(serverErrors[j].Errors, err)
+				continue
 			}
+			identityFile = &iFile
 		}
 
 		// Same for all servers

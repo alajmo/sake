@@ -1,10 +1,10 @@
 package dao
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/alajmo/sake/core"
 	"github.com/jedib0t/go-pretty/v6/text"
@@ -248,9 +248,9 @@ func (c *ConfigYAML) parseConfig() (Config, error) {
 	}
 
 	if cr.KnownHostsFile == nil {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return config, err
+		home, ok := homeDir()
+		if !ok {
+			return config, errors.New("cannot find the default known_hosts file: the home directory is unknown")
 		}
 
 		knownHostsFile := filepath.Join(home, "/.ssh/known_hosts")
@@ -374,29 +374,16 @@ func (c *ConfigYAML) loadResources(cr *ConfigResources) {
 	}
 
 	if c.KnownHostsFile != nil {
-		knownHostsFile := os.ExpandEnv(*c.KnownHostsFile)
-		if strings.HasPrefix(knownHostsFile, "~/") {
-			// Expand tilde ~
-			home, err := os.UserHomeDir()
-			if err != nil {
-				panic(err)
+		if *c.KnownHostsFile == "" {
+			cr.KnownHostsFile = c.KnownHostsFile
+		} else if knownHostsFile, err := expandPath(*c.KnownHostsFile, c.Dir); err != nil {
+			configError := ResourceErrors[ConfigYAML]{
+				Resource: c,
+				Errors:   []error{err},
 			}
-
-			knownHostsFile = filepath.Join(home, knownHostsFile[2:])
-			cr.KnownHostsFile = &knownHostsFile
+			cr.ConfigErrors = append(cr.ConfigErrors, configError)
 		} else {
-			// Absolute filepath
-			if filepath.IsAbs(knownHostsFile) {
-				cr.KnownHostsFile = &knownHostsFile
-			} else {
-				// Relative filepath
-				if *c.KnownHostsFile != "" {
-					knownHostsFile = filepath.Join(c.Dir, knownHostsFile)
-					cr.KnownHostsFile = &knownHostsFile
-				} else {
-					cr.KnownHostsFile = c.KnownHostsFile
-				}
-			}
+			cr.KnownHostsFile = &knownHostsFile
 		}
 	}
 
