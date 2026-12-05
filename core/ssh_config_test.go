@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSSHConfigIdentityAgent(t *testing.T) {
@@ -203,5 +204,94 @@ func TestSSHConfigMatchBlocks(t *testing.T) {
 	}
 	if _, ok := config.Hosts[skippedMatchBlock]; ok {
 		t.Error("a skipped Match block is a host")
+	}
+}
+
+// An Include is read as ssh reads it: a relative path from ~/.ssh, globs, and
+// what can't be read or parsed is skipped
+func TestSSHConfigInclude(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".ssh")
+	if err := os.MkdirAll(filepath.Join(dir, "conf.d", "subdir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"work":           "Host work\n  HostName 10.0.0.1\n  User deploy\n",
+		"conf.d/lab":     "Host lab\n  HostName 10.0.0.2\n",
+		"conf.d/invalid": "Host broken\n  ForwardAgent\n",
+		"conf.d/self":    "Include conf.d/self\nHost self\n  HostName 10.0.0.3\n",
+		"match":          "Host matched\n  HostName 10.0.0.4\n",
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	content := "Include work\nInclude conf.d/*\nMatch exec \"false\"\n  Include match\n"
+	config, err := parseSSHConfig(strings.NewReader(content), "config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, hostName := range map[string]string{"work": "10.0.0.1", "lab": "10.0.0.2", "self": "10.0.0.3"} {
+		if got := config.Hosts[name].HostName; got != hostName {
+			t.Errorf("host %s has HostName %q, want %q", name, got, hostName)
+		}
+	}
+	if config.Hosts["work"].User != "deploy" {
+		t.Errorf("host work has user %q, want deploy", config.Hosts["work"].User)
+	}
+	if _, ok := config.Hosts["matched"]; ok {
+		t.Error("an Include under a Match block that doesn't apply is read")
+	}
+}
+
+// Includes that include each other end, where reading every path to depth 16
+// would take billions of reads
+func TestSSHConfigIncludeLoop(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".ssh", "conf.d")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b", "c", "d"} {
+		content := "Include conf.d/*\nHost " + name + "\n  IdentityAgent /" + name + ".sock\n"
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	done := make(chan *SSHConfig, 1)
+	go func() {
+		config, err := parseSSHConfig(strings.NewReader("Include conf.d/*\n"), "config")
+		if err != nil {
+			t.Error(err)
+		}
+		done <- config
+	}()
+	select {
+	case config := <-done:
+		if config != nil && config.IdentityAgent("d") != "/d.sock" {
+			t.Errorf("IdentityAgent(d) = %q, want /d.sock", config.IdentityAgent("d"))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("an Include loop doesn't end")
+	}
+}
+
+// A relative Include of a system config is in /etc/ssh, of a user's config in
+// ~/.ssh
+func TestIncludeBaseDir(t *testing.T) {
+	t.Setenv("HOME", "/home/test")
+	for path, want := range map[string]string{
+		"/etc/ssh/ssh_config":    "/etc/ssh",
+		"/home/test/.ssh/config": "/home/test/.ssh",
+		"/srv/sake/ssh_config":   "/home/test/.ssh",
+	} {
+		if got := newIncludes(path).baseDir; got != want {
+			t.Errorf("a relative Include of %s is in %q, want %q", path, got, want)
+		}
 	}
 }

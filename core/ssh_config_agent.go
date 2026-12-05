@@ -2,9 +2,9 @@ package core
 
 import (
 	"bytes"
-	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -22,16 +22,13 @@ type agentSection struct {
 	agent string
 }
 
-// maxIncludeDepth is how deep ssh follows Include
-const maxIncludeDepth = 16
-
 // scanAgents reads the sections of an ssh config that set IdentityAgent, in
 // the file's order, as ssh reads them. It's apart from the rest of the
 // parsing, as ssh takes the first value it finds, where sake's merge of the
 // sections lets a host's own section win. An Include it can't read is
 // skipped, so the agent never fails the parse, and at worst a server uses
 // SSH_AUTH_SOCK.
-func scanAgents(content []byte, conditions [][]string, depth int) []agentSection {
+func scanAgents(content []byte, conditions [][]string, in *includes) []agentSection {
 	var sections []agentSection
 	current := agentSection{conditions: conditions}
 	flush := func() {
@@ -57,24 +54,14 @@ func scanAgents(content []byte, conditions [][]string, depth int) []agentSection
 				}
 			}
 		case "include":
-			if depth >= maxIncludeDepth || current.match {
+			if current.match {
 				continue
 			}
 			// The included sections only apply where this section does
 			flush()
-			for _, pattern := range configFields(args) {
-				paths, err := includePaths(pattern)
-				if err != nil {
-					continue
-				}
-				for _, path := range paths {
-					included, err := os.ReadFile(path)
-					if err != nil {
-						continue
-					}
-					sections = append(sections, scanAgents(included, current.conditions, depth+1)...)
-				}
-			}
+			in.read(args, func(_ string, included []byte) {
+				sections = append(sections, scanAgents(included, current.conditions, in)...)
+			})
 			// The lines after the Include belong to this section again
 			current = agentSection{conditions: current.conditions, match: current.match}
 		}
@@ -87,36 +74,77 @@ func appendCondition(conditions [][]string, patterns []string) [][]string {
 	return append(append([][]string{}, conditions...), patterns)
 }
 
-// includePaths returns the files an Include names: ~ is the home directory, a
-// relative path is in ~/.ssh, and it can be a glob
-func includePaths(pattern string) ([]string, error) {
-	path := pattern
-	if path == "~" || strings.HasPrefix(path, "~/") {
-		expanded, err := expandHome(path)
-		if err != nil {
-			return nil, err
-		}
-		path = expanded
-	} else if !filepath.IsAbs(path) {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return nil, fmt.Errorf("failed to expand path: %q: %w", pattern, err)
-		}
-		path = filepath.Join(home, ".ssh", path)
-	}
-	matches, err := filepath.Glob(path)
-	if err != nil {
-		return nil, fmt.Errorf("ssh config: invalid Include %q: %w", pattern, err)
-	}
-	return matches, nil
+// maxIncludeDepth is how deep ssh follows Include
+const maxIncludeDepth = 16
+
+// includes reads the files an ssh config includes, for both readers
+type includes struct {
+	// Where a relative Include is: ~/.ssh for a user's config, /etc/ssh for
+	// the system's, "" if unknown
+	baseDir string
+	// The files being read, the config and the Includes that lead to the
+	// current one, to skip an Include of one of them
+	open []string
 }
 
-func expandHome(path string) (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("failed to expand path: %q: %w", path, err)
+// newIncludes returns the includes of the ssh config at path
+func newIncludes(path string) *includes {
+	in := &includes{}
+	if abs, err := filepath.Abs(path); err == nil {
+		in.open = []string{abs}
+		if filepath.Dir(abs) == "/etc/ssh" {
+			in.baseDir = "/etc/ssh"
+		}
 	}
-	return filepath.Join(home, strings.TrimPrefix(path, "~")), nil
+	if in.baseDir == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			in.baseDir = filepath.Join(home, ".ssh")
+		}
+	}
+	return in
+}
+
+// read calls fn with each file the arguments of an Include name, as ssh reads
+// them: ~ is the home directory, a relative path is in baseDir, and a path
+// can be a glob. A file that can't be read, like a directory, is skipped, as
+// is one already being read, an Include loop, and Includes nested deeper
+// than ssh follows, so an Include never fails the parse.
+func (in *includes) read(args string, fn func(path string, content []byte)) {
+	if len(in.open) > maxIncludeDepth {
+		return
+	}
+	for _, pattern := range configFields(args) {
+		path := pattern
+		if path == "~" || strings.HasPrefix(path, "~/") {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				continue
+			}
+			path = filepath.Join(home, strings.TrimPrefix(path, "~"))
+		} else if !filepath.IsAbs(path) {
+			if in.baseDir == "" {
+				continue
+			}
+			path = filepath.Join(in.baseDir, path)
+		}
+
+		matches, err := filepath.Glob(path)
+		if err != nil {
+			continue
+		}
+		for _, match := range matches {
+			if slices.Contains(in.open, match) {
+				continue
+			}
+			content, err := os.ReadFile(match)
+			if err != nil {
+				continue
+			}
+			in.open = append(in.open, match)
+			fn(match, content)
+			in.open = in.open[:len(in.open)-1]
+		}
+	}
 }
 
 // splitConfigLine returns the lowercased keyword of an ssh config line and its

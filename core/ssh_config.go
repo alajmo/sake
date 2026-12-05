@@ -55,7 +55,7 @@ func parseSSHConfig(r io.Reader, path string) (*SSHConfig, error) {
 		return nil, fmt.Errorf("failed to read config: %w", err)
 	}
 
-	endpoints, err := parseReader(bytes.NewReader(content), path)
+	endpoints, err := parseReader(bytes.NewReader(content), path, newIncludes(path))
 	if err != nil {
 		return nil, err
 	}
@@ -64,14 +64,14 @@ func parseSSHConfig(r io.Reader, path string) (*SSHConfig, error) {
 		config.Hosts[e.Name] = *e
 	}
 
-	config.agents = scanAgents(content, nil, 0)
+	config.agents = scanAgents(content, nil, newIncludes(path))
 
 	return config, nil
 }
 
 // parseReader reads and parses the given reader.
-func parseReader(r io.Reader, cfg string) ([]*Endpoint, error) {
-	infos, err := parseInternal(r, cfg)
+func parseReader(r io.Reader, cfg string, in *includes) ([]*Endpoint, error) {
+	infos, err := parseInternal(r, cfg, in)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +203,7 @@ func newHostinfoMap() *hostinfoMap {
 	}
 }
 
-func parseInternal(r io.Reader, cfg string) (*hostinfoMap, error) {
+func parseInternal(r io.Reader, cfg string, in *includes) (*hostinfoMap, error) {
 	bts, err := io.ReadAll(r)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read config: %w", err)
@@ -282,21 +282,14 @@ func parseInternal(r io.Reader, cfg string) (*hostinfoMap, error) {
 				case "setenv": // not used
 					info.SetEnv = append(info.SetEnv, value)
 				case "include":
-					// TODO: Handle glob (Include supports dir/* format)
-					if strings.Contains(value, "*") {
-						continue
-					}
-
-					path, err := ExpandPath(value)
-					if err != nil {
-						return nil, err
-					}
-					included, err := parseFileInternal(path)
-					if err != nil {
-						return nil, err
-					}
+					// A file that can't be parsed is skipped, as one that
+					// can't be read is, so an Include never fails the parse
 					infos.set(name, info)
-					infos = merge(infos, included)
+					in.read(value, func(path string, content []byte) {
+						if included, err := parseInternal(bytes.NewReader(content), path, in); err == nil {
+							infos = merge(infos, included)
+						}
+					})
 					info, _ = infos.get(name)
 				}
 			}
@@ -376,15 +369,6 @@ func mergeHostinfo(h1 hostinfo, h2 hostinfo) hostinfo {
 	h2.SetEnv = append(h2.SetEnv, h1.SetEnv...)
 
 	return h2
-}
-
-func parseFileInternal(path string) (*hostinfoMap, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("failed to open config: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	return parseInternal(f, path)
 }
 
 func ExpandPath(p string) (string, error) {
