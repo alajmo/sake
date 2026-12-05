@@ -275,7 +275,7 @@ var cases = []TemplateTest{
 	{
 		TestName: "Work Dir missing tty",
 		TestCmd:  `export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go run work-dir-missing-tty -q -s localhost -o text`,
-		WantErr:  false,
+		WantErr:  true,
 	},
 	{
 		TestName: "Work Dir missing print stdout",
