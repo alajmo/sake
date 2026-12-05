@@ -1,6 +1,6 @@
 // This source will generate
 //   - core/sake.1
-//   - docs/command-reference.md
+//   - docs/command.md
 //
 // and is not included in the final build.
 

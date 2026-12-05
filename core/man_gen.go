@@ -1,6 +1,6 @@
 // This source will generate
 //   - core/sake.1
-//   - docs/command-reference.md
+//   - docs/command.md
 //
 // and is not included in the final build.
 
@@ -59,7 +59,7 @@ func CreateManPage(desc string, version string, date string, rootCmd *cobra.Comm
 		return err
 	}
 
-	mdPath := filepath.Join("./docs/", "command-reference.md")
+	mdPath := filepath.Join("./docs/", "command.md")
 	err = os.WriteFile(mdPath, md, 0644)
 	if err != nil {
 		return err

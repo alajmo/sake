@@ -187,8 +187,8 @@ Check out the [examples page](/docs/examples.md) for more advanced examples and 
 
 - [Examples](docs/examples.md)
 - [Recipes](docs/recipes.md)
-- [Config Reference](docs/config-reference.md)
-- [Command Reference](docs/command-reference.md)
+- [Config Reference](docs/config.md)
+- [Command Reference](docs/command.md)
 - Documentation
   - [Inventory](docs/inventory.md)
   - [Task Execution](docs/task-execution.md)
