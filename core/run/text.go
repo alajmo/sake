@@ -641,79 +641,24 @@ func runTextCmd(
 		return buf.String(), bufOut.String(), bufErr.String(), err
 	}
 
-	// Copy over commands STDOUT.
-	wg.Add(1)
-	go func(client Client) {
+	// Both streams go into buf, from their own goroutine
+	shared := &syncWriter{w: buf}
+
+	// Copy over the command's STDOUT, and its STDERR
+	var stdoutCapture, stderrCapture io.Writer
+	if register != "" {
+		stdoutCapture = io.MultiWriter(shared, bufOut)
+		stderrCapture = io.MultiWriter(shared, bufErr)
+	}
+	wg.Add(2)
+	go func() {
 		defer wg.Done()
-		var err error
-
-		if register == "" {
-			if t.print != "stderr" {
-				if prefix != "" {
-					_, err = io.Copy(stdout, core.NewPrefixer(client.Stdout(i), prefix))
-				} else {
-					_, err = io.Copy(stdout, client.Stdout(i))
-				}
-			}
-		} else {
-			if t.print != "stderr" {
-				mw := io.MultiWriter(buf, bufOut)
-				r := io.TeeReader(client.Stdout(i), mw)
-				// TODO: Refactor to NewReader: https://pkg.go.dev/golang.org/x/text/transform?utm_source=godoc#NewReader
-				if prefix != "" {
-					_, err = io.Copy(stdout, core.NewPrefixer(r, prefix))
-				} else {
-					_, err = io.Copy(stdout, r)
-				}
-			} else { // don't write to stdout
-				mw := io.MultiWriter(buf, bufOut)
-				r := io.TeeReader(client.Stdout(i), mw)
-				// TODO: Refactor to NewReader: https://pkg.go.dev/golang.org/x/text/transform?utm_source=godoc#NewReader
-				_, err = io.Copy(mw, r)
-			}
-		}
-
-		if err != nil && err != io.EOF {
-			_, _ = fmt.Fprintf(stderr, "%v", err)
-		}
-	}(t.client)
-
-	// Copy over tasks's STDERR.
-	wg.Add(1)
-	go func(client Client) {
+		copyOutput(t.client.Stdout(i), t.print != "stderr", stdout, prefix, stdoutCapture, stderr)
+	}()
+	go func() {
 		defer wg.Done()
-		var err error
-
-		if register == "" {
-			if t.print != "stdout" {
-				if prefix != "" {
-					_, err = io.Copy(stderr, core.NewPrefixer(client.Stderr(i), prefix))
-				} else {
-					_, err = io.Copy(stderr, client.Stderr(i))
-				}
-			}
-		} else {
-			if t.print != "stdout" {
-				mw := io.MultiWriter(buf, bufErr)
-				r := io.TeeReader(client.Stderr(i), mw)
-				// TODO: Refactor to NewReader: https://pkg.go.dev/golang.org/x/text/transform?utm_source=godoc#NewReader
-				if prefix != "" {
-					_, err = io.Copy(stderr, core.NewPrefixer(r, prefix))
-				} else {
-					_, err = io.Copy(stderr, r)
-				}
-			} else { // don't write to stdout
-				mw := io.MultiWriter(buf, bufErr)
-				r := io.TeeReader(client.Stderr(i), mw)
-				// TODO: Refactor to NewReader: https://pkg.go.dev/golang.org/x/text/transform?utm_source=godoc#NewReader
-				_, err = io.Copy(mw, r)
-			}
-		}
-
-		if err != nil && err != io.EOF {
-			_, _ = fmt.Fprintf(stderr, "%v", err)
-		}
-	}(t.client)
+		copyOutput(t.client.Stderr(i), t.print != "stdout", stderr, prefix, stderrCapture, stderr)
+	}()
 
 	wg.Wait()
 
@@ -723,6 +668,43 @@ func runTextCmd(
 	}
 
 	return buf.String(), bufOut.String(), bufErr.String(), nil
+}
+
+// copyOutput reads a command's output stream src to the end: to out, with
+// prefix before each line, if shown, and to capture, if set, for register. A
+// stream that's neither shown nor captured is still read, so the command
+// doesn't block once the pipe is full. Read errors are written to errOut.
+func copyOutput(src io.Reader, shown bool, out io.Writer, prefix string, capture io.Writer, errOut io.Writer) {
+	if capture != nil {
+		src = io.TeeReader(src, capture)
+	}
+
+	var err error
+	switch {
+	case !shown:
+		_, err = io.Copy(io.Discard, src)
+	case prefix != "":
+		_, err = io.Copy(out, core.NewPrefixer(src, prefix))
+	default:
+		_, err = io.Copy(out, src)
+	}
+
+	if err != nil && err != io.EOF {
+		_, _ = fmt.Fprintf(errOut, "%v", err)
+	}
+}
+
+// syncWriter serializes the writes to w, for a buffer that a command's stdout
+// and stderr are both copied to
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
 }
 
 func headerTemplate(header string, data HeaderData) (string, error) {

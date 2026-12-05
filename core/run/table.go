@@ -619,30 +619,18 @@ func runTableCmd(i int, t TaskContext, wg *sync.WaitGroup, stderr io.Writer) (st
 		return buf.String(), bufOut.String(), bufErr.String(), &StartError{Err: err}
 	}
 
-	// Copy over commands STDOUT.
-	var stdoutHandler = func(i int, client Client) {
+	// Copy over the command's STDOUT, and its STDERR. Both go into buf, from
+	// their own goroutine.
+	shared := &syncWriter{w: buf}
+	wg.Add(2)
+	go func() {
 		defer wg.Done()
-		mw := io.MultiWriter(buf, bufOut)
-		_, err = io.Copy(mw, client.Stdout(i))
-
-		if err != nil && err != io.EOF {
-			_, _ = fmt.Fprintf(stderr, "%v", err)
-		}
-	}
-	wg.Add(1)
-	go stdoutHandler(i, t.client)
-
-	// Copy over tasks's STDERR.
-	var stderrHandler = func(i int, client Client) {
+		copyOutput(t.client.Stdout(i), false, nil, "", io.MultiWriter(shared, bufOut), stderr)
+	}()
+	go func() {
 		defer wg.Done()
-		mw := io.MultiWriter(buf, bufErr)
-		_, err = io.Copy(mw, client.Stderr(i))
-		if err != nil && err != io.EOF {
-			_, _ = fmt.Fprintf(stderr, "%v", err)
-		}
-	}
-	wg.Add(1)
-	go stderrHandler(i, t.client)
+		copyOutput(t.client.Stderr(i), false, nil, "", io.MultiWriter(shared, bufErr), stderr)
+	}()
 
 	wg.Wait()
 
