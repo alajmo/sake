@@ -121,6 +121,6 @@ func (c *Canceler) dialSSH() SSHDialFunc {
 		}
 		defer forget()
 
-		return newClientConn(conn, addr, config)
+		return newClientConn(conn, addr, config, func() { _ = conn.Close() })
 	}
 }

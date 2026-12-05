@@ -46,6 +46,8 @@ type SSHClient struct {
 
 	// The bastions the connection goes through, closed with it
 	bastions []*SSHClient
+	// Closes the TCP connection under the connection, for one through bastions
+	closeTransport func()
 
 	Sessions []SSHSession
 }
@@ -220,7 +222,20 @@ func (c *SSHClient) DialThrough(net, addr string, config *ssh.ClientConfig) (*ss
 	if err != nil {
 		return nil, err
 	}
-	return newClientConn(conn, addr, config)
+	// Closing a connection through a bastion sends a message through it, which
+	// blocks if the bastion stalled, so a timeout closes the TCP connection the
+	// bastions go through instead
+	return newClientConn(conn, addr, config, c.transportCloser())
+}
+
+// transportCloser returns a func that closes the TCP connection under c's,
+// which for a client connected through bastions is the first bastion's. It
+// doesn't block, unlike closing a connection through a bastion.
+func (c *SSHClient) transportCloser() func() {
+	if c.closeTransport != nil {
+		return c.closeTransport
+	}
+	return func() { _ = c.conn.Close() }
 }
 
 // dialSSH connects to addr like ssh.Dial, with config.Timeout also limiting
@@ -230,15 +245,16 @@ func dialSSH(network, addr string, config *ssh.ClientConfig) (*ssh.Client, error
 	if err != nil {
 		return nil, err
 	}
-	return newClientConn(conn, addr, config)
+	return newClientConn(conn, addr, config, func() { _ = conn.Close() })
 }
 
 // newClientConn sets up an SSH connection over conn. config.Timeout, which
 // ssh.Dial only uses to connect, also limits the handshake, so a server that
 // accepts the connection and never answers is unreachable instead of hanging
 // the run. The time spent checking the host key doesn't count, as that can
-// ask the user. conn is closed if it fails.
-func newClientConn(conn net.Conn, addr string, config *ssh.ClientConfig) (*ssh.Client, error) {
+// ask the user. conn is closed if it fails. abort, which must not block, ends
+// conn when the timeout passes.
+func newClientConn(conn net.Conn, addr string, config *ssh.ClientConfig, abort func()) (*ssh.Client, error) {
 	if config.Timeout <= 0 {
 		sshConn, chans, reqs, err := ssh.NewClientConn(conn, addr, config)
 		if err != nil {
@@ -268,10 +284,13 @@ func newClientConn(conn net.Conn, addr string, config *ssh.ClientConfig) (*ssh.C
 		armed = time.Now()
 		timer = time.AfterFunc(remaining, func() {
 			mu.Lock()
-			defer mu.Unlock()
-			if !done && g == gen {
+			fire := !done && g == gen
+			if fire {
 				fired = true
-				_ = conn.Close()
+			}
+			mu.Unlock()
+			if fire {
+				abort()
 			}
 		})
 	}
@@ -298,8 +317,8 @@ func newClientConn(conn net.Conn, addr string, config *ssh.ClientConfig) (*ssh.C
 			remaining -= time.Since(armed)
 			if remaining <= 0 {
 				fired = true
-				_ = conn.Close()
 				mu.Unlock()
+				abort()
 				return timedOut
 			}
 			mu.Unlock()

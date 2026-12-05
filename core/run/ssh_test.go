@@ -789,7 +789,7 @@ func TestHandshakeTimeoutKeepsTimeSpent(t *testing.T) {
 				return []ssh.Signer{signer}, nil
 			})},
 		}
-		client, err := newClientConn(&slowFirstRead{Conn: conn, delay: 600 * time.Millisecond}, addr, config)
+		client, err := newClientConn(&slowFirstRead{Conn: conn, delay: 600 * time.Millisecond}, addr, config, func() { _ = conn.Close() })
 		if err == nil {
 			_ = client.Close()
 		}
@@ -801,5 +801,49 @@ func TestHandshakeTimeoutKeepsTimeSpent(t *testing.T) {
 	}
 	if err := connect(600 * time.Millisecond); err == nil || !strings.Contains(err.Error(), "timed out") {
 		t.Fatalf("a handshake taking 1.2s of a 1s timeout gives %v, want a timeout", err)
+	}
+}
+
+// blockingClose is a connection through a stalled bastion: its Close blocks
+// until the TCP connection under it is closed
+type blockingClose struct {
+	net.Conn
+	transportClosed chan struct{}
+}
+
+func (c *blockingClose) Close() error {
+	<-c.transportClosed
+	return c.Conn.Close()
+}
+
+// A handshake that times out is ended by closing the TCP connection under
+// it, as closing the connection itself can block
+func TestHandshakeTimeoutAbortsWithoutClosing(t *testing.T) {
+	tcp, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(startSilentServer(t)))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := &blockingClose{Conn: tcp, transportClosed: make(chan struct{})}
+	var once sync.Once
+	closeTransport := func() { once.Do(func() { close(conn.transportClosed) }); _ = tcp.Close() }
+	t.Cleanup(closeTransport)
+
+	config := &ssh.ClientConfig{
+		User:            "test",
+		Timeout:         300 * time.Millisecond,
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := newClientConn(conn, "silent", config, closeTransport)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "timed out") {
+			t.Errorf("the handshake gives %v, want a timeout", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a timed out handshake waits for a close that blocks")
 	}
 }

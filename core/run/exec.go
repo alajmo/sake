@@ -421,6 +421,11 @@ func (run *Run) SetClients(
 				errCh <- bastionErr(bastion, err)
 				return
 			}
+			// Through other bastions, closing the TCP connection means closing
+			// the first bastion's
+			if len(bastions) > 0 {
+				bastion.closeTransport = bastions[0].transportCloser()
+			}
 			bastions = append(bastions, bastion)
 			if !keepBastion(bastion) {
 				return
