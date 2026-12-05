@@ -76,18 +76,25 @@ func dfsTask(task *Task, tn *TaskNode, tm map[string]*TaskNode, cycles *[]TaskLi
 				ignoreErrors = *tn.TaskRefs[i].IgnoreErrors
 			}
 
-			envs := MergeEnvs(tn.TaskRefs[i].Envs, task.Envs)
+			ref := tn.TaskRefs[i]
+			envs := MergeEnvs(ref.Envs, task.Envs, ref.inherited.Envs)
 
-			localDir := SelectFirstNonEmpty(tn.TaskRefs[i].LocalDir, task.ResolvedLocalDir())
-			remoteDir := SelectFirstNonEmpty(tn.TaskRefs[i].RemoteDir, task.RemoteDir)
-			shell := SelectFirstNonEmpty(tn.TaskRefs[i].Shell, task.Shell)
+			localDir := SelectFirstNonEmpty(ref.LocalDir, task.ResolvedLocalDir(), ref.inherited.LocalDir)
+			remoteDir := SelectFirstNonEmpty(ref.RemoteDir, task.RemoteDir, ref.inherited.RemoteDir)
+			shell := SelectFirstNonEmpty(ref.Shell, task.Shell, ref.inherited.Shell)
+
+			// A command defaults to the folder of the config file that has it
+			context := task.context
+			if ref.context != "" {
+				context = ref.context
+			}
 
 			childTask := TaskCmd{
 				ID:           tn.TaskRefs[i].Task,
 				Name:         tn.TaskRefs[i].Name,
 				Desc:         tn.TaskRefs[i].Desc,
 				Register:     tn.TaskRefs[i].Register,
-				RootDir:      filepath.Dir(task.context),
+				RootDir:      filepath.Dir(context),
 				LocalDir:     localDir,
 				RemoteDir:    remoteDir,
 				Shell:        shell,
@@ -148,18 +155,23 @@ func dfsTask(task *Task, tn *TaskNode, tm map[string]*TaskNode, cycles *[]TaskLi
 					ignoreErrors = *tn.TaskRefs[i].IgnoreErrors
 				}
 
-				envs := MergeEnvs(tn.TaskRefs[i].Envs, task.Envs, childTask.Envs)
+				// The reference, then the root task, then the referenced tasks in
+				// between, from the root task's down, then the task with the cmd
+				ref := tn.TaskRefs[i]
+				envs := MergeEnvs(ref.Envs, task.Envs, ref.inherited.Envs, childTask.Envs)
 
-				localDir := SelectFirstNonEmpty(tn.TaskRefs[i].LocalDir, task.ResolvedLocalDir(), childTask.ResolvedLocalDir())
-				remoteDir := SelectFirstNonEmpty(tn.TaskRefs[i].RemoteDir, task.RemoteDir, childTask.RemoteDir)
-				shell := SelectFirstNonEmpty(tn.TaskRefs[i].Shell, task.Shell, childTask.Shell)
+				localDir := SelectFirstNonEmpty(ref.LocalDir, task.ResolvedLocalDir(), ref.inherited.LocalDir, childTask.ResolvedLocalDir())
+				remoteDir := SelectFirstNonEmpty(ref.RemoteDir, task.RemoteDir, ref.inherited.RemoteDir, childTask.RemoteDir)
+				shell := SelectFirstNonEmpty(ref.Shell, task.Shell, ref.inherited.Shell, childTask.Shell)
 
 				// TODO: Should task.Register be set here?
 				t := TaskCmd{
-					ID:           childTask.ID,
-					Name:         name,
-					Desc:         desc,
-					RootDir:      filepath.Dir(task.context),
+					ID:   childTask.ID,
+					Name: name,
+					Desc: desc,
+					// The command defaults to the folder of the config file that
+					// defines it
+					RootDir:      filepath.Dir(childTask.context),
 					LocalDir:     localDir,
 					RemoteDir:    remoteDir,
 					Shell:        shell,
@@ -185,29 +197,32 @@ func dfsTask(task *Task, tn *TaskNode, tm map[string]*TaskNode, cycles *[]TaskLi
 				// the same task in the same context and we don't want env variables
 				// to be populated from previous traversals.
 				tnn.TaskRefs = []TaskRef{}
-				for j, k := range childTask.TaskRefs {
-					// Environment variable references:
-					// a: <-- referenced node
-					//   env: <-- childTask.Envs, takes last precedence
-					//     hello: world
+				for _, k := range childTask.TaskRefs {
+					// a: <-- referenced task (childTask)
 					//   tasks:
-					//     - task: a
-					//       env: <-- tnn.TaskRefs[j].Envs, takes second precedence
-					//         bar: bar
-					// b: <-- current node / traversing node
-					//   env: <-- this env will be passed at the end so we don't have to include it now
-					//     xyz: xyz
+					//     - task: c <-- k, an entry of a
+					// b: <-- the root task
 					//   tasks:
-					//     - task: a
-					//       env: <-- tn.TaskRefs[i].Envs, takes first precedence
-					//         foo: foo
+					//     - task: a <-- tn.TaskRefs[i]
+					//
+					// k keeps the values of the root task's entry, which come
+					// first. Its own values and a's come after the root task's,
+					// after those of the referenced tasks before a.
+					ref := tn.TaskRefs[i]
+					k.inherited = refValues{
+						LocalDir:  SelectFirstNonEmpty(ref.inherited.LocalDir, k.LocalDir, childTask.ResolvedLocalDir()),
+						RemoteDir: SelectFirstNonEmpty(ref.inherited.RemoteDir, k.RemoteDir, childTask.RemoteDir),
+						Shell:     SelectFirstNonEmpty(ref.inherited.Shell, k.Shell, childTask.Shell),
+						Envs:      MergeEnvs(ref.inherited.Envs, k.Envs, childTask.Envs),
+					}
+					k.LocalDir = ref.LocalDir
+					k.RemoteDir = ref.RemoteDir
+					k.Shell = ref.Shell
+					k.Envs = ref.Envs
+					k.context = childTask.context
 
 					// TODO: May need to add IgnoreErrors here
 					tnn.TaskRefs = append(tnn.TaskRefs, k)
-					tnn.TaskRefs[j].Envs = MergeEnvs(tn.TaskRefs[i].Envs, tnn.TaskRefs[j].Envs, childTask.Envs)
-					tnn.TaskRefs[j].LocalDir = SelectFirstNonEmpty(tn.TaskRefs[i].LocalDir, tnn.TaskRefs[j].LocalDir, childTask.ResolvedLocalDir())
-					tnn.TaskRefs[j].RemoteDir = SelectFirstNonEmpty(tn.TaskRefs[i].RemoteDir, tnn.TaskRefs[j].RemoteDir, childTask.RemoteDir)
-					tnn.TaskRefs[j].Shell = SelectFirstNonEmpty(tn.TaskRefs[i].Shell, tnn.TaskRefs[j].Shell, childTask.Shell)
 				}
 
 				dfsTask(task, &tnn, tm, cycles, cr)

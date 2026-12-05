@@ -120,4 +120,5 @@ type SetRunFlags struct {
 	Confirm           bool
 	Step              bool
 	MaxFailPercentage bool
+	Theme             bool
 }

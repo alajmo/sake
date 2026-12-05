@@ -110,14 +110,10 @@ func ExecTTY(cmd string, envs []string, workDir string) error {
 			defer func() { _ = os.Chdir(prevDir) }() // Only runs if Exec fails
 		}
 
-		// Keep the path as written, e.g. through a symlink. Exec doesn't
-		// dedupe env, so drop the inherited PWD first.
-		userEnv = slices.DeleteFunc(userEnv, func(e string) bool {
-			return strings.HasPrefix(e, "PWD=")
-		})
-		userEnv = append(userEnv, "PWD="+workDir)
+		// Keep the path as written, e.g. through a symlink
+		userEnv = overrideEnv(userEnv, []string{"PWD=" + workDir})
 	}
-	userEnv = append(userEnv, envs...)
+	userEnv = overrideEnv(userEnv, envs)
 
 	return unix.Exec(execBin, []string{shell, "-c", cmd}, userEnv)
 }
@@ -172,4 +168,20 @@ func stopProcessGroup(cmd *exec.Cmd, reaped <-chan struct{}) (wait func()) {
 		_ = syscall.Kill(-pgid, syscall.SIGKILL)
 	}()
 	return func() { <-done }
+}
+
+// overrideEnv returns env with the variables of overrides added, in place of
+// the ones env has with the same name. Exec doesn't dedupe its env, and
+// getenv returns the first, which would be the user's value.
+func overrideEnv(env []string, overrides []string) []string {
+	names := make(map[string]bool, len(overrides))
+	for _, e := range overrides {
+		name, _, _ := strings.Cut(e, "=")
+		names[name] = true
+	}
+	env = slices.DeleteFunc(slices.Clone(env), func(e string) bool {
+		name, _, _ := strings.Cut(e, "=")
+		return names[name]
+	})
+	return append(env, overrides...)
 }

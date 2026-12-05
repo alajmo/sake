@@ -4,6 +4,7 @@
 package run
 
 import (
+	"errors"
 	"os/exec"
 	"strconv"
 
@@ -27,8 +28,9 @@ func SSHToServer(server dao.Server, disableVerifyHost bool, knownHostFile string
 	return nil
 }
 
+// ExecTTY fails on Windows, which can't replace the current process
 func ExecTTY(cmd string, envs []string, workDir string) error {
-	return nil
+	return errors.New("tty tasks are not supported on Windows")
 }
 
 // relativePathPrefixes mark a shell argument as an explicitly relative path.

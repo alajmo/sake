@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -249,28 +250,12 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 		var identityFile *string
 		// Same for all servers
 		if serverYAML.IdentityFile != nil {
-			iFile := os.ExpandEnv(*serverYAML.IdentityFile)
-			identityFile = &iFile
-
-			if strings.HasPrefix(*serverYAML.IdentityFile, "~/") {
-				// Expand tilde ~
-				home, err := os.UserHomeDir()
-				if err != nil {
-					panic(err)
-				}
-
-				iFile := filepath.Join(home, (*serverYAML.IdentityFile)[2:])
-				identityFile = &iFile
-			} else {
-				// Absolute filepath
-				if filepath.IsAbs(*serverYAML.IdentityFile) {
-					iFile = *serverYAML.IdentityFile
-				} else {
-					// Relative filepath
-					f := filepath.Join(c.Dir, *serverYAML.IdentityFile)
-					iFile = f
-				}
+			iFile, err := expandPath(*serverYAML.IdentityFile, c.Dir)
+			if err != nil {
+				serverErrors[j].Errors = append(serverErrors[j].Errors, err)
+				continue
 			}
+			identityFile = &iFile
 		}
 
 		// Same for all servers
@@ -977,18 +962,23 @@ func CreateInventoryServers(inputHost string, i int, server Server, userArgs []s
 		return server, err
 	}
 
-	serverEnvs := append(server.Envs, []string{
+	// Copy the parent's envs, as appending to them can write into the backing
+	// array that every host of the inventory shares
+	serverEnvs := append(slices.Clone(server.Envs), []string{
 		fmt.Sprintf("S_HOST=%s", host),
 		fmt.Sprintf("S_USER=%s", user),
 		fmt.Sprintf("S_PORT=%d", port),
 	}...)
 	serverEnvs = append(serverEnvs, userArgs...)
 
+	// The bastions are copied, as ParseServers resolves each host's bastion
+	// aliases in place
 	iServer := &Server{
 		Name:         fmt.Sprintf("%s-%d", server.Name, i),
 		Group:        server.Group,
 		Desc:         server.Desc,
 		Host:         host,
+		Bastions:     slices.Clone(server.Bastions),
 		User:         user,
 		Port:         port,
 		Local:        server.Local,

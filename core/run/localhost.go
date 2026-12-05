@@ -80,7 +80,6 @@ func startOwnGroup(cmd *exec.Cmd, reaped chan struct{}) error {
 }
 
 type LocalSession struct {
-	stdin   io.WriteCloser
 	cmd     *exec.Cmd
 	stdout  io.Reader
 	stderr  io.Reader
@@ -120,7 +119,10 @@ func (c *LocalhostClient) Run(i int, env []string, workDir string, shell string,
 
 	// The program and its arguments are resolved from cmd.Dir, so make relative
 	// paths absolute to resolve them from where sake was started.
-	args := strings.SplitN(shell, " ", 2)
+	args, err := core.SplitShell(shell)
+	if err != nil {
+		return err
+	}
 	shellProgram := args[0]
 	if filepath.Base(shellProgram) != shellProgram {
 		shellProgram = absFromCwd(shellProgram)
@@ -154,10 +156,8 @@ func (c *LocalhostClient) Run(i int, env []string, workDir string, shell string,
 		return err
 	}
 
-	c.Sessions[i].stdin, err = cmd.StdinPipe()
-	if err != nil {
-		return err
-	}
+	// Nothing writes to the command's stdin, so it reads /dev/null (cmd.Stdin
+	// is nil) instead of waiting for input that never comes
 
 	reaped := make(chan struct{})
 	c.Sessions[i].reaped = reaped
@@ -196,18 +196,6 @@ func (c *LocalhostClient) Wait(i int) error {
 
 func (c *LocalhostClient) Close(i int) error {
 	return nil
-}
-
-func (c *LocalhostClient) Stdin(i int) io.WriteCloser {
-	return c.Sessions[i].stdin
-}
-
-func (c *LocalhostClient) Write(i int, p []byte) (n int, err error) {
-	return c.Sessions[i].stdin.Write(p)
-}
-
-func (c *LocalhostClient) WriteClose(i int) error {
-	return c.Sessions[i].stdin.Close()
 }
 
 func (c *LocalhostClient) Stderr(i int) io.Reader {

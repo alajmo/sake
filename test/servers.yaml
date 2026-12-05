@@ -14,6 +14,9 @@ servers:
   unreachable:
     host: 172.24.2.50
     user: test
+    # Explicit auth, so the tests don't fall back to ~/.ssh/id_rsa, which can
+    # ask for a passphrase
+    password: test
     tags: [unreachable]
 
   list:

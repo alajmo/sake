@@ -44,12 +44,16 @@ type SSHClient struct {
 	connString string
 	connOpened bool
 
+	// The bastions the connection goes through, closed with it
+	bastions []*SSHClient
+	// Closes the TCP connection under the connection, for one through bastions
+	closeTransport func()
+
 	Sessions []SSHSession
 }
 
 type SSHSession struct {
 	sess         *ssh.Session
-	remoteStdin  io.WriteCloser
 	remoteStdout io.Reader
 	remoteStderr io.Reader
 	sessOpened   bool
@@ -139,23 +143,26 @@ func (c *SSHClient) Run(i int, env []string, workDir string, shell string, cmdSt
 		return err
 	}
 
-	c.Sessions[i].remoteStdin, err = sess.StdinPipe()
-	if err != nil {
-		return err
-	}
+	// Nothing writes to the command's stdin, so it gets EOF (sess.Stdin is
+	// nil) instead of waiting for input that never comes
 
+	// Wait and Close only see the session once it started, so close it here
+	// if it doesn't, or its channel stays open on the connection
 	c.Sessions[i].remoteStdout, err = sess.StdoutPipe()
 	if err != nil {
+		_ = sess.Close()
 		return err
 	}
 
 	c.Sessions[i].remoteStderr, err = sess.StderrPipe()
 	if err != nil {
+		_ = sess.Close()
 		return err
 	}
 
 	// Start the remote command.
 	if err := sess.Start(remoteCmdString(env, workDir, shell, cmdStr)); err != nil {
+		_ = sess.Close()
 		return err
 	}
 
@@ -192,14 +199,13 @@ func (c *SSHClient) Close(i int) error {
 	}
 
 	err := c.conn.Close()
+	for j := len(c.bastions) - 1; j >= 0; j-- {
+		_ = c.bastions[j].conn.Close()
+	}
 	c.connOpened = false
 	c.Sessions[i].running = false
 
 	return err
-}
-
-func (c *SSHClient) Stdin(i int) io.WriteCloser {
-	return c.Sessions[i].remoteStdin
 }
 
 func (c *SSHClient) Stderr(i int) io.Reader {
@@ -216,23 +222,141 @@ func (c *SSHClient) DialThrough(net, addr string, config *ssh.ClientConfig) (*ss
 	if err != nil {
 		return nil, err
 	}
-	client, chans, reqs, err := ssh.NewClientConn(conn, addr, config)
+	// Closing a connection through a bastion sends a message through it, which
+	// blocks if the bastion stalled, so a timeout closes the TCP connection the
+	// bastions go through instead
+	return newClientConn(conn, addr, config, c.transportCloser())
+}
+
+// transportCloser returns a func that closes the TCP connection under c's,
+// which for a client connected through bastions is the first bastion's. It
+// doesn't block, unlike closing a connection through a bastion.
+func (c *SSHClient) transportCloser() func() {
+	if c.closeTransport != nil {
+		return c.closeTransport
+	}
+	return func() { _ = c.conn.Close() }
+}
+
+// dialSSH connects to addr like ssh.Dial, with config.Timeout also limiting
+// the SSH handshake
+func dialSSH(network, addr string, config *ssh.ClientConfig) (*ssh.Client, error) {
+	conn, err := net.DialTimeout(network, addr, config.Timeout)
 	if err != nil {
 		return nil, err
 	}
-	return ssh.NewClient(client, chans, reqs), nil
+	return newClientConn(conn, addr, config, func() { _ = conn.Close() })
+}
+
+// newClientConn sets up an SSH connection over conn. config.Timeout, which
+// ssh.Dial only uses to connect, also limits the handshake, so a server that
+// accepts the connection and never answers is unreachable instead of hanging
+// the run. The time spent checking the host key doesn't count, as that can
+// ask the user. conn is closed if it fails. abort, which must not block, ends
+// conn when the timeout passes.
+func newClientConn(conn net.Conn, addr string, config *ssh.ClientConfig, abort func()) (*ssh.Client, error) {
+	if config.Timeout <= 0 {
+		sshConn, chans, reqs, err := ssh.NewClientConn(conn, addr, config)
+		if err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		return ssh.NewClient(sshConn, chans, reqs), nil
+	}
+
+	// A connection through a bastion has no deadlines, so a timer closes it
+	// instead. The timer pauses while the host key is checked, keeping the time
+	// left. done marks the handshake over, fired that the timer closed conn, and
+	// gen invalidates a timer callback that already started when the timer is
+	// paused.
+	var mu sync.Mutex
+	var done, fired bool
+	var gen int
+	var timer *time.Timer
+	var armed time.Time
+	remaining := config.Timeout
+	timedOut := fmt.Errorf("ssh: handshake with %s timed out after %s", addr, config.Timeout)
+
+	// arm starts the timer for the time left; mu is held
+	arm := func() {
+		gen++
+		g := gen
+		armed = time.Now()
+		timer = time.AfterFunc(remaining, func() {
+			mu.Lock()
+			fire := !done && g == gen
+			if fire {
+				fired = true
+			}
+			mu.Unlock()
+			if fire {
+				abort()
+			}
+		})
+	}
+	mu.Lock()
+	arm()
+	mu.Unlock()
+
+	// The host key is checked again on each re-key of the connection, after
+	// the handshake, when the timer is done with
+	cfg := *config
+	if config.HostKeyCallback != nil {
+		cfg.HostKeyCallback = func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+			mu.Lock()
+			if done {
+				mu.Unlock()
+				return config.HostKeyCallback(hostname, remote, key)
+			}
+			if fired {
+				mu.Unlock()
+				return timedOut
+			}
+			timer.Stop()
+			gen++
+			remaining -= time.Since(armed)
+			if remaining <= 0 {
+				fired = true
+				mu.Unlock()
+				abort()
+				return timedOut
+			}
+			mu.Unlock()
+
+			err := config.HostKeyCallback(hostname, remote, key)
+
+			mu.Lock()
+			if !done && !fired {
+				arm()
+			}
+			mu.Unlock()
+			return err
+		}
+	}
+
+	sshConn, chans, reqs, err := ssh.NewClientConn(conn, addr, &cfg)
+
+	mu.Lock()
+	done = true
+	timer.Stop()
+	closed := fired
+	mu.Unlock()
+
+	if closed {
+		if err == nil {
+			_ = sshConn.Close()
+		}
+		return nil, timedOut
+	}
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return ssh.NewClient(sshConn, chans, reqs), nil
 }
 
 func (c *SSHClient) Prefix() (string, string, string, uint16) {
 	return c.Name, c.Host, c.User, c.Port
-}
-
-func (c *SSHClient) Write(i int, p []byte) (n int, err error) {
-	return c.Sessions[i].remoteStdin.Write(p)
-}
-
-func (c *SSHClient) WriteClose(i int) error {
-	return c.Sessions[i].remoteStdin.Close()
 }
 
 func (c *SSHClient) Signal(i int, sig os.Signal) error {
@@ -312,6 +436,7 @@ func CheckKnownHost(host string, remote net.Addr, key ssh.PublicKey, knownFile s
 
 func askIsHostTrusted(host string, key ssh.PublicKey, mu *sync.Mutex) bool {
 	mu.Lock()
+	defer mu.Unlock()
 
 	reader := bufio.NewReader(os.Stdin)
 
@@ -322,8 +447,6 @@ func askIsHostTrusted(host string, key ssh.PublicKey, mu *sync.Mutex) bool {
 	if err != nil {
 		return false
 	}
-
-	mu.Unlock()
 
 	return strings.ToLower(strings.TrimSpace(a)) == "yes" || strings.ToLower(strings.TrimSpace(a)) == "y"
 }
@@ -443,21 +566,27 @@ func shellQuote(s string) string {
 	return `'` + strings.ReplaceAll(s, `'`, `'\''`) + `'`
 }
 
-func GetSSHAgentSigners() ([]ssh.Signer, error) {
-	// Load keys from SSH Agent if it's running
+// GetSSHAgentSigners returns the keys of the running ssh-agent, if any, and a
+// func that closes the connection to it. The signers sign through that
+// connection, so close it once the SSH connections are made.
+func GetSSHAgentSigners() ([]ssh.Signer, func(), error) {
 	sockPath, found := os.LookupEnv("SSH_AUTH_SOCK")
-	if found {
-		sock, err := net.Dial("unix", sockPath)
-		if err != nil {
-			return []ssh.Signer{}, err
-		} else {
-			agent := agent.NewClient(sock)
-			s, err := agent.Signers()
-			return s, err
-		}
+	if !found {
+		return []ssh.Signer{}, func() {}, nil
 	}
 
-	return []ssh.Signer{}, nil
+	sock, err := net.Dial("unix", sockPath)
+	if err != nil {
+		return []ssh.Signer{}, func() {}, err
+	}
+	closeSock := func() { _ = sock.Close() }
+
+	s, err := agent.NewClient(sock).Signers()
+	if err != nil {
+		closeSock()
+		return nil, func() {}, err
+	}
+	return s, closeSock, nil
 }
 
 func GetPasswordAuth(ctx context.Context, server dao.Server) (ssh.AuthMethod, error) {

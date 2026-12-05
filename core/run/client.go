@@ -11,9 +11,6 @@ type Client interface {
 	Run(int, []string, string, string, string) error
 	Wait(int) error
 	Close(int) error
-	Write(int, []byte) (n int, err error)
-	WriteClose(int) error
-	Stdin(int) io.WriteCloser
 	Stderr(int) io.Reader
 	Stdout(int) io.Reader
 	Signal(int, os.Signal) error

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"os"
 	"slices"
 	"strconv"
@@ -227,7 +228,8 @@ func (run *Run) RunTask(
 		}
 	}
 
-	if runFlags.Confirm && !confirmExecute(run.Task.Name) {
+	// The spec has the --confirm flag merged in (ParseTask)
+	if run.Task.Spec.Confirm && !confirmExecute(run.Task.Name) {
 		return nil
 	}
 
@@ -370,74 +372,80 @@ func (run *Run) SetClients(
 			remote.Sessions = append(remote.Sessions, SSHSession{})
 		}
 
+		// The bastions connected so far, closed if connecting fails, and else
+		// with the remote client
+		var bastions []*SSHClient
+		closeBastions := func() {
+			for i := len(bastions) - 1; i >= 0; i-- {
+				_ = bastions[i].conn.Close()
+			}
+		}
+
+		// A bastion that fails makes the server unreachable, so it's listed
+		// under the server, with the bastion in the reason
+		bastionErr := func(bastion *SSHClient, err *ErrConnect) ErrConnect {
+			return ErrConnect{
+				Name:   server.Name,
+				User:   server.User,
+				Host:   server.Host,
+				Port:   server.Port,
+				Reason: fmt.Sprintf("bastion %s: %s", net.JoinHostPort(bastion.Host, fmt.Sprint(bastion.Port)), err.Reason),
+			}
+		}
+
 		// Canceling the run closes a bastion's connection, which ends the
 		// connections made through it, also one still being made. If it's
 		// already canceled, the server is unreachable.
 		keepBastion := func(bastion *SSHClient) bool {
 			closeConn := func() { _ = bastion.conn.Close() }
 			if _, err := run.Canceler.start(func() error { return nil }, closeConn); err != nil {
-				closeConn()
+				closeBastions()
 				errCh <- ErrConnect{Name: server.Name, User: server.User, Host: server.Host, Port: server.Port, Reason: err.Error()}
 				return false
 			}
 			return true
 		}
 
-		if len(server.Bastions) > 0 {
-			var bastion *SSHClient
-			for _, bastionServer := range server.Bastions {
-				if bastion == nil {
-					bastion = &SSHClient{
-						Name:       "Bastion",
-						Host:       bastionServer.Host,
-						User:       bastionServer.User,
-						Port:       bastionServer.Port,
-						AuthMethod: authMethod,
-						NoPrompt:   run.NoPrompt,
-					}
-					if err := bastion.Connect(run.Canceler.dialSSH(), run.Config.DisableVerifyHost, run.Config.KnownHostsFile, run.Config.DefaultTimeout, mu); err != nil {
-						errCh <- *err
-						return
-					}
-					if !keepBastion(bastion) {
-						return
-					}
-				} else {
-					bastt := &SSHClient{
-						Name:       "Bastion",
-						Host:       bastionServer.Host,
-						User:       bastionServer.User,
-						Port:       bastionServer.Port,
-						AuthMethod: authMethod,
-						NoPrompt:   run.NoPrompt,
-					}
-
-					if err := bastt.Connect(bastion.DialThrough, run.Config.DisableVerifyHost, run.Config.KnownHostsFile, run.Config.DefaultTimeout, mu); err != nil {
-						errCh <- *err
-						return
-					}
-					if !keepBastion(bastt) {
-						return
-					}
-					bastion = bastt
-				}
+		dial := run.Canceler.dialSSH()
+		for _, bastionServer := range server.Bastions {
+			bastion := &SSHClient{
+				Name:       "Bastion",
+				Host:       bastionServer.Host,
+				User:       bastionServer.User,
+				Port:       bastionServer.Port,
+				AuthMethod: authMethod,
+				NoPrompt:   run.NoPrompt,
 			}
-			if err := remote.Connect(bastion.DialThrough, run.Config.DisableVerifyHost, run.Config.KnownHostsFile, run.Config.DefaultTimeout, mu); err != nil {
-				errCh <- *err
+			if err := bastion.Connect(dial, run.Config.DisableVerifyHost, run.Config.KnownHostsFile, run.Config.DefaultTimeout, mu); err != nil {
+				closeBastions()
+				errCh <- bastionErr(bastion, err)
 				return
 			}
-		} else {
-			if err := remote.Connect(run.Canceler.dialSSH(), run.Config.DisableVerifyHost, run.Config.KnownHostsFile, run.Config.DefaultTimeout, mu); err != nil {
-				errCh <- *err
+			// Through other bastions, closing the TCP connection means closing
+			// the first bastion's
+			if len(bastions) > 0 {
+				bastion.closeTransport = bastions[0].transportCloser()
+			}
+			bastions = append(bastions, bastion)
+			if !keepBastion(bastion) {
 				return
 			}
+			dial = bastion.DialThrough
 		}
+
+		if err := remote.Connect(dial, run.Config.DisableVerifyHost, run.Config.KnownHostsFile, run.Config.DefaultTimeout, mu); err != nil {
+			closeBastions()
+			errCh <- *err
+			return
+		}
+		remote.bastions = bastions
 
 		// Canceling the run closes the connection, which ends its commands.
 		// If it's already canceled, the server is unreachable.
 		closeConn := func() { _ = remote.conn.Close() }
 		if _, err := run.Canceler.start(func() error { return nil }, closeConn); err != nil {
 			closeConn()
+			closeBastions()
 			errCh <- ErrConnect{Name: server.Name, User: server.User, Host: server.Host, Port: server.Port, Reason: err.Error()}
 			return
 		}
@@ -448,10 +456,12 @@ func (run *Run) SetClients(
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 
-	agentSigners, err := GetSSHAgentSigners()
+	// Returning waits for the connections, so the agent is done signing
+	agentSigners, closeAgent, err := GetSSHAgentSigners()
 	if err != nil {
 		return []ErrConnect{}, err
 	}
+	defer closeAgent()
 
 	signers := Signers{
 		agentSigners: agentSigners,
@@ -474,13 +484,15 @@ func (run *Run) SetClients(
 	skipRemote := make(map[string]bool)
 	passphraseErrs := make(map[string]error)
 	for _, server := range run.Servers {
+		// A local server doesn't connect over SSH, so it needs no key or
+		// password, and asking for its key's passphrase would only be in the way
+		if server.Local {
+			continue
+		}
+
 		err := populateSigners(run.Canceler.Context(), server, &signers, run.NoPrompt)
 		var passErr *PassphraseError
 		if errors.As(err, &passErr) {
-			// A local server doesn't use the key
-			if server.Local {
-				continue
-			}
 			if len(signers.agentSigners) > 0 {
 				passphraseErrs[server.Name] = err
 				continue
@@ -779,8 +791,9 @@ func (run *Run) ParseTask(
 	runFlags *core.RunFlags,
 	setRunFlags *core.SetRunFlags,
 ) error {
-	// Update theme property if user flag is provided
-	if runFlags.Theme != "" {
+	// The flag replaces the task's own theme only when it's given, as it
+	// defaults to the default theme
+	if setRunFlags.Theme {
 		theme, err := run.Config.GetTheme(runFlags.Theme)
 		if err != nil {
 			return err
@@ -932,6 +945,12 @@ func (run *Run) ParseTask(
 		// If local flag is set to true, then cmd will run locally instead of on remote server
 		if setRunFlags.Local {
 			run.Task.Tasks[j].Local = runFlags.Local
+		}
+
+		// The runners read tty from each command, so the flag has to be copied
+		// to them, as local is
+		if setRunFlags.TTY {
+			run.Task.Tasks[j].TTY = runFlags.TTY
 		}
 
 		envs, err := dao.ParseTaskEnvContext(run.Canceler.Context(), run.Task.Tasks[j].Envs, userArgs, run.Task.Envs, configEnv)

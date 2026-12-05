@@ -1,7 +1,7 @@
 Index: 46
 Name: Work Dir missing tty
 Cmd: export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go run work-dir-missing-tty -q -s localhost -o text
-WantErr: false
+WantErr: true
 
 ---
 
@@ -11,3 +11,4 @@ localhost | chdir /does-not-exist: no such file or directory
                                                                     
  localhost      ok=0  unreachable=0  ignored=0  failed=1  skipped=0 
 
+exit status 1

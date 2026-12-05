@@ -5,8 +5,10 @@ package run
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -215,5 +217,66 @@ func TestStopKillsCommandsIgnoringTerm(t *testing.T) {
 	StopLocalCommands()
 	if !ended(quit) {
 		t.Error("a command that ignores SIGTERM still runs after StopLocalCommands")
+	}
+}
+
+// A local shell with several flags gets each as its own argument
+func TestLocalShellWithSeveralFlags(t *testing.T) {
+	client := &LocalhostClient{Sessions: []LocalSession{{}}}
+	if err := client.Run(0, nil, "", "sh -e -c", "echo ok"); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := io.ReadAll(client.Stdout(0))
+	stderr, _ := io.ReadAll(client.Stderr(0))
+	if err := client.Wait(0); err != nil {
+		t.Fatalf("shell `sh -e -c` failed: %v: %s", err, stderr)
+	}
+	if string(out) != "ok\n" {
+		t.Errorf("shell `sh -e -c` printed %q, want %q", out, "ok\n")
+	}
+}
+
+// A tty task's env replaces the user's variables of the same name, as
+// getenv returns the first one
+func TestOverrideEnv(t *testing.T) {
+	env := []string{"PATH=/usr/bin", "LANG=C", "HOME=/home/me"}
+	got := overrideEnv(env, []string{"LANG=en_US.UTF-8", "FOO=bar"})
+	want := []string{"PATH=/usr/bin", "HOME=/home/me", "LANG=en_US.UTF-8", "FOO=bar"}
+	if !slices.Equal(got, want) {
+		t.Errorf("overrideEnv() = %q, want %q", got, want)
+	}
+	if env[1] != "LANG=C" {
+		t.Errorf("overrideEnv() changed its input to %q", env)
+	}
+}
+
+// A shell with no program fails the command instead of panicking
+func TestLocalShellWithoutProgram(t *testing.T) {
+	client := &LocalhostClient{Sessions: []LocalSession{{}}}
+	if err := client.Run(0, nil, "", "  ", "echo ok"); err == nil {
+		_ = client.Wait(0)
+		t.Fatal("a command started with a blank shell")
+	}
+}
+
+// A quoted path with spaces in the shell is one argument, as on a remote
+// server, whose shell parses the setting
+func TestLocalShellQuotedPathWithSpaces(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "my wrapper.sh")
+	if err := os.WriteFile(script, []byte("echo \"wrapped: $1\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	client := &LocalhostClient{Sessions: []LocalSession{{}}}
+	if err := client.Run(0, nil, "", "sh '"+script+"'", "hi"); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := io.ReadAll(client.Stdout(0))
+	stderr, _ := io.ReadAll(client.Stderr(0))
+	if err := client.Wait(0); err != nil {
+		t.Fatalf("the quoted shell failed: %v: %s", err, stderr)
+	}
+	if string(out) != "wrapped: hi\n" {
+		t.Errorf("printed %q, want %q", out, "wrapped: hi\n")
 	}
 }

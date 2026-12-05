@@ -104,7 +104,7 @@ func (c *Canceler) start(start func() error, stop func()) (forget func(), err er
 // connects or sets up the SSH connection
 func (c *Canceler) dialSSH() SSHDialFunc {
 	if c == nil {
-		return ssh.Dial
+		return dialSSH
 	}
 	return func(network, addr string, config *ssh.ClientConfig) (*ssh.Client, error) {
 		dialer := net.Dialer{Timeout: config.Timeout}
@@ -121,11 +121,6 @@ func (c *Canceler) dialSSH() SSHDialFunc {
 		}
 		defer forget()
 
-		sshConn, chans, reqs, err := ssh.NewClientConn(conn, addr, config)
-		if err != nil {
-			_ = conn.Close()
-			return nil, err
-		}
-		return ssh.NewClient(sshConn, chans, reqs), nil
+		return newClientConn(conn, addr, config, func() { _ = conn.Close() })
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,9 +55,11 @@ func writeKey(t *testing.T, passphrase string) (string, ssh.PublicKey, ed25519.P
 	return path, sshPub, priv
 }
 
-// startAgent serves an ssh-agent with keys, at SSH_AUTH_SOCK
-func startAgent(t *testing.T, keys ...ed25519.PrivateKey) {
+// startAgent serves an ssh-agent with keys, at SSH_AUTH_SOCK, and returns the
+// number of connections open to it
+func startAgent(t *testing.T, keys ...ed25519.PrivateKey) func() int64 {
 	t.Helper()
+	var open atomic.Int64
 	keyring := agent.NewKeyring()
 	for _, key := range keys {
 		if err := keyring.Add(agent.AddedKey{PrivateKey: key}); err != nil {
@@ -83,10 +86,16 @@ func startAgent(t *testing.T, keys ...ed25519.PrivateKey) {
 			if err != nil {
 				return
 			}
-			go func() { _ = agent.ServeAgent(keyring, conn) }()
+			open.Add(1)
+			go func() {
+				_ = agent.ServeAgent(keyring, conn)
+				_ = conn.Close()
+				open.Add(-1)
+			}()
 		}
 	}()
 	t.Setenv("SSH_AUTH_SOCK", sock)
+	return open.Load
 }
 
 // startSSHServer serves SSH on localhost, accepting only the key authorized,
@@ -94,6 +103,15 @@ func startAgent(t *testing.T, keys ...ed25519.PrivateKey) {
 // does, and has no sessions.
 func startSSHServer(t *testing.T, authorized ssh.PublicKey) uint16 {
 	t.Helper()
+	port, _ := startCountingSSHServer(t, authorized)
+	return port
+}
+
+// startCountingSSHServer is startSSHServer that also returns the number of SSH
+// connections open on it
+func startCountingSSHServer(t *testing.T, authorized ssh.PublicKey) (uint16, func() int64) {
+	t.Helper()
+	var open atomic.Int64
 	_, hostKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -124,11 +142,13 @@ func startSSHServer(t *testing.T, authorized ssh.PublicKey) uint16 {
 				return
 			}
 			go func() {
-				_, chans, reqs, err := ssh.NewServerConn(conn, config)
+				sconn, chans, reqs, err := ssh.NewServerConn(conn, config)
 				if err != nil {
 					_ = conn.Close()
 					return
 				}
+				open.Add(1)
+				go func() { _ = sconn.Wait(); open.Add(-1) }()
 				go ssh.DiscardRequests(reqs)
 				for ch := range chans {
 					if ch.ChannelType() != "direct-tcpip" {
@@ -140,7 +160,7 @@ func startSSHServer(t *testing.T, authorized ssh.PublicKey) uint16 {
 			}()
 		}
 	}()
-	return uint16(listener.Addr().(*net.TCPAddr).Port)
+	return uint16(listener.Addr().(*net.TCPAddr).Port), open.Load
 }
 
 // forward connects a direct-tcpip channel to the address it asks for
@@ -401,5 +421,429 @@ func TestCancelDoesntWaitForStops(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Cancel waits for a stop that blocks")
+	}
+}
+
+// When reading the answer fails (stdin is closed), the prompt is unlocked
+// for the next unknown host instead of blocking it forever
+func TestAskIsHostTrustedUnlocksOnReadError(t *testing.T) {
+	_, key, _ := writeKey(t, "")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+	stdin := os.Stdin
+	os.Stdin = r
+	t.Cleanup(func() { os.Stdin = stdin; _ = r.Close() })
+
+	var mu sync.Mutex
+	if askIsHostTrusted("a", key, &mu) {
+		t.Fatal("trusted a host without an answer")
+	}
+	if !mu.TryLock() {
+		t.Fatal("the prompt stays locked after a failed read")
+	}
+	mu.Unlock()
+}
+
+// connectRefusingServer connects to an in-process SSH server that opens
+// sessions but refuses to run commands in them, and returns the client and
+// the number of sessions open on the server
+func connectRefusingServer(t *testing.T) (*ssh.Client, func() int64) {
+	t.Helper()
+	_, hostKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostSigner, err := ssh.NewSignerFromKey(hostKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := &ssh.ServerConfig{NoClientAuth: true}
+	config.AddHostKey(hostSigner)
+
+	var open atomic.Int64
+	// Both ends send their version first, so they can't use net.Pipe
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		serverConn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		t.Cleanup(func() { _ = serverConn.Close() })
+		_, chans, reqs, err := ssh.NewServerConn(serverConn, config)
+		if err != nil {
+			return
+		}
+		go ssh.DiscardRequests(reqs)
+		for newCh := range chans {
+			ch, chReqs, err := newCh.Accept()
+			if err != nil {
+				continue
+			}
+			open.Add(1)
+			go func() {
+				// Refuse exec; the requests end once the client closes the channel
+				for req := range chReqs {
+					_ = req.Reply(false, nil)
+				}
+				_ = ch.Close()
+				open.Add(-1)
+			}()
+		}
+	}()
+
+	clientConn, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, chans, reqs, err := ssh.NewClientConn(clientConn, "test", &ssh.ClientConfig{
+		User:            "test",
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := ssh.NewClient(conn, chans, reqs)
+	t.Cleanup(func() { _ = client.Close() })
+	return client, open.Load
+}
+
+// A command that fails to start closes its session
+func TestRunClosesSessionThatFailsToStart(t *testing.T) {
+	conn, openSessions := connectRefusingServer(t)
+	client := &SSHClient{conn: conn, Sessions: make([]SSHSession, 3)}
+
+	for i := range client.Sessions {
+		if err := client.Run(i, nil, "", "", "true"); err == nil {
+			t.Fatal("a refused command started")
+		}
+	}
+
+	for deadline := time.Now().Add(5 * time.Second); openSessions() > 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d sessions are still open", openSessions())
+		}
+	}
+}
+
+// A local server doesn't connect over SSH, so sake run doesn't load its key
+// or password: no passphrase prompt, and no $(...) evaluation of it
+func TestSetClientsSkipsLocalServerAuth(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "evaluated")
+	password := "$(touch " + marker + ")"
+	servers := []dao.Server{{Name: "local", Host: "localhost", Local: true, Password: &password}}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	runner := &Run{Servers: servers, Task: task, Config: dao.Config{DefaultTimeout: 1}}
+
+	numClients := len(servers) * 2
+	unreachable, err := runner.SetClients(task, &core.RunFlags{}, numClients, make(chan Client, numClients), make(chan ErrConnect, numClients))
+	if err != nil || len(unreachable) > 0 {
+		t.Fatalf("connecting gives %v, %+v", err, unreachable)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the local server's password was evaluated")
+	}
+	if _, ok := runner.LocalClients["local"]; !ok {
+		t.Error("local server has no client")
+	}
+}
+
+// waitForConnections waits until open() is want, and fails if it isn't
+// within a few seconds
+func waitForConnections(t *testing.T, open func() int64, want int64, what string) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); open() != want; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: %d connections are open on the bastion, want %d", what, open(), want)
+		}
+	}
+}
+
+// The connections to a bastion are closed with the server's connection, and
+// when connecting to the server through it fails
+func TestBastionConnectionsAreClosed(t *testing.T) {
+	identity, pub, priv := writeKey(t, "secret")
+	startAgent(t, priv)
+	bastionPort, open := startCountingSSHServer(t, pub)
+	bastion := dao.Bastion{Host: "127.0.0.1", Port: bastionPort, User: "test"}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+
+	connect := func(server dao.Server) (*Run, []ErrConnect) {
+		t.Helper()
+		runner := &Run{Servers: []dao.Server{server}, Task: task, Config: dao.Config{DefaultTimeout: 5, DisableVerifyHost: true}, NoPrompt: true, Canceler: NewCanceler()}
+		unreachable, err := runner.SetClients(task, &core.RunFlags{}, 2, make(chan Client, 2), make(chan ErrConnect, 2))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return runner, unreachable
+	}
+
+	// Server reachable through the bastion (another test SSH server)
+	server := dao.Server{
+		Name: "behind", Host: "127.0.0.1", Port: startSSHServer(t, pub), User: "test",
+		IdentityFile: &identity, Bastions: []dao.Bastion{bastion},
+	}
+	runner, unreachable := connect(server)
+	if len(unreachable) > 0 {
+		t.Fatalf("unreachable servers are %+v", unreachable)
+	}
+	waitForConnections(t, open, 1, "connected")
+	runner.CleanupClients()
+	waitForConnections(t, open, 0, "after CleanupClients")
+
+	// Nothing listens on port 1 behind the bastion
+	server.Port = 1
+	_, unreachable = connect(server)
+	if len(unreachable) != 1 {
+		t.Fatalf("unreachable servers are %+v, want behind", unreachable)
+	}
+	waitForConnections(t, open, 0, "after failing to connect through it")
+}
+
+// A server whose bastion fails is listed under its own name, with the
+// bastion in the reason
+func TestFailingBastionNamesTheServer(t *testing.T) {
+	identity, _, priv := writeKey(t, "secret")
+	startAgent(t, priv)
+	server := dao.Server{
+		Name: "behind", Host: "10.0.0.9", Port: 2222, User: "deploy", IdentityFile: &identity,
+		Bastions: []dao.Bastion{{Host: "127.0.0.1", Port: 1, User: "test"}},
+	}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	runner := &Run{Servers: []dao.Server{server}, Task: task, Config: dao.Config{DefaultTimeout: 5, DisableVerifyHost: true}, NoPrompt: true, Canceler: NewCanceler()}
+
+	unreachable, err := runner.SetClients(task, &core.RunFlags{}, 2, make(chan Client, 2), make(chan ErrConnect, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unreachable) != 1 {
+		t.Fatalf("unreachable servers are %+v, want behind", unreachable)
+	}
+	u := unreachable[0]
+	if u.Name != "behind" || u.Host != "10.0.0.9" || u.User != "deploy" || u.Port != 2222 || !strings.HasPrefix(u.Reason, "bastion 127.0.0.1:1: ") {
+		t.Errorf("unreachable server is %+v, want behind (deploy@10.0.0.9:2222) with the bastion 127.0.0.1:1 in the reason", u)
+	}
+}
+
+// SetClients closes its connection to the ssh-agent once it's connected
+func TestSetClientsClosesAgentConnection(t *testing.T) {
+	identity, pub, priv := writeKey(t, "secret")
+	agentConns := startAgent(t, priv)
+	servers := []dao.Server{{Name: "remote", Host: "127.0.0.1", Port: startSSHServer(t, pub), User: "test", IdentityFile: &identity}}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	runner := &Run{Servers: servers, Task: task, Config: dao.Config{DefaultTimeout: 5, DisableVerifyHost: true}, NoPrompt: true, Canceler: NewCanceler()}
+
+	unreachable, err := runner.SetClients(task, &core.RunFlags{}, 2, make(chan Client, 2), make(chan ErrConnect, 2))
+	if err != nil || len(unreachable) > 0 {
+		t.Fatalf("connecting gives %v, %+v", err, unreachable)
+	}
+	t.Cleanup(runner.CleanupClients)
+
+	for deadline := time.Now().Add(5 * time.Second); agentConns() > 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d connections to the agent are still open", agentConns())
+		}
+	}
+}
+
+// A server that accepts the connection and never answers is unreachable once
+// default_timeout passes, also through a bastion, instead of hanging the run
+func TestHandshakeTimesOut(t *testing.T) {
+	identity, pub, priv := writeKey(t, "secret")
+	startAgent(t, priv)
+	silent := startSilentServer(t)
+	bastion := dao.Bastion{Host: "127.0.0.1", Port: startSSHServer(t, pub), User: "test"}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+
+	tests := []struct {
+		name     string
+		bastions []dao.Bastion
+		canceler *Canceler
+	}{
+		{"direct", nil, nil},
+		{"direct, cancelable", nil, NewCanceler()},
+		{"through a bastion", []dao.Bastion{bastion}, NewCanceler()},
+	}
+	for _, tt := range tests {
+		server := dao.Server{Name: "silent", Host: "127.0.0.1", Port: silent, User: "test", IdentityFile: &identity, Bastions: tt.bastions}
+		runner := &Run{Servers: []dao.Server{server}, Task: task, Config: dao.Config{DefaultTimeout: 1, DisableVerifyHost: true}, NoPrompt: true, Canceler: tt.canceler}
+
+		done := make(chan []ErrConnect, 1)
+		go func() {
+			unreachable, _ := runner.SetClients(task, &core.RunFlags{}, 2, make(chan Client, 2), make(chan ErrConnect, 2))
+			done <- unreachable
+		}()
+		select {
+		case unreachable := <-done:
+			if len(unreachable) != 1 || !strings.Contains(unreachable[0].Reason, "timed out") {
+				t.Errorf("%s: unreachable servers are %+v, want silent, timed out", tt.name, unreachable)
+			}
+			runner.CleanupClients()
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: connecting to a server that never answers doesn't time out", tt.name)
+		}
+	}
+}
+
+// Checking the host key, which can ask the user, doesn't count toward the
+// handshake's timeout
+func TestHandshakeTimeoutSkipsHostKeyCheck(t *testing.T) {
+	_, pub, priv := writeKey(t, "")
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := startSSHServer(t, pub)
+	config := &ssh.ClientConfig{
+		User:    "test",
+		Auth:    []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		Timeout: 300 * time.Millisecond,
+		HostKeyCallback: func(string, net.Addr, ssh.PublicKey) error {
+			time.Sleep(time.Second) // the user thinks it over
+			return nil
+		},
+	}
+	client, err := dialSSH("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))), config)
+	if err != nil {
+		t.Fatalf("connecting with a slow host key check gives %v", err)
+	}
+	_ = client.Close()
+}
+
+// The host key is checked again on each re-key, after the handshake, which
+// the handshake's timeout doesn't touch
+func TestHandshakeTimeoutAllowsRekeys(t *testing.T) {
+	_, pub, priv := writeKey(t, "")
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := startSSHServer(t, pub)
+	var checks atomic.Int64
+	config := &ssh.ClientConfig{
+		Config:  ssh.Config{RekeyThreshold: 256},
+		User:    "test",
+		Auth:    []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		Timeout: 5 * time.Second,
+		HostKeyCallback: func(string, net.Addr, ssh.PublicKey) error {
+			checks.Add(1)
+			return nil
+		},
+	}
+	client, err := dialSSH("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	// Each request is more than the threshold, so the connection re-keys
+	payload := bytes.Repeat([]byte("x"), 512)
+	for i := range 20 {
+		if _, _, err := client.SendRequest("test@sake", true, payload); err != nil {
+			t.Fatalf("request %d failed: %v", i, err)
+		}
+	}
+	if checks.Load() < 2 {
+		t.Fatalf("the host key was checked %d times, want a re-key", checks.Load())
+	}
+}
+
+// slowFirstRead delays the first read of a connection
+type slowFirstRead struct {
+	net.Conn
+	delay time.Duration
+	once  sync.Once
+}
+
+func (c *slowFirstRead) Read(p []byte) (int, error) {
+	c.once.Do(func() { time.Sleep(c.delay) })
+	return c.Conn.Read(p)
+}
+
+// Pausing the timeout for the host key check keeps the time spent before
+// it, so the handshake times out when the time before and after it adds up
+func TestHandshakeTimeoutKeepsTimeSpent(t *testing.T) {
+	_, pub, priv := writeKey(t, "")
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(int(startSSHServer(t, pub))))
+	connect := func(after time.Duration) error {
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		config := &ssh.ClientConfig{
+			User:            "test",
+			Timeout:         time.Second,
+			HostKeyCallback: func(string, net.Addr, ssh.PublicKey) error { return nil },
+			Auth: []ssh.AuthMethod{ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
+				time.Sleep(after)
+				return []ssh.Signer{signer}, nil
+			})},
+		}
+		client, err := newClientConn(&slowFirstRead{Conn: conn, delay: 600 * time.Millisecond}, addr, config, func() { _ = conn.Close() })
+		if err == nil {
+			_ = client.Close()
+		}
+		return err
+	}
+
+	if err := connect(0); err != nil {
+		t.Fatalf("a handshake within the timeout fails: %v", err)
+	}
+	if err := connect(600 * time.Millisecond); err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("a handshake taking 1.2s of a 1s timeout gives %v, want a timeout", err)
+	}
+}
+
+// blockingClose is a connection through a stalled bastion: its Close blocks
+// until the TCP connection under it is closed
+type blockingClose struct {
+	net.Conn
+	transportClosed chan struct{}
+}
+
+func (c *blockingClose) Close() error {
+	<-c.transportClosed
+	return c.Conn.Close()
+}
+
+// A handshake that times out is ended by closing the TCP connection under
+// it, as closing the connection itself can block
+func TestHandshakeTimeoutAbortsWithoutClosing(t *testing.T) {
+	tcp, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(startSilentServer(t)))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := &blockingClose{Conn: tcp, transportClosed: make(chan struct{})}
+	var once sync.Once
+	closeTransport := func() { once.Do(func() { close(conn.transportClosed) }); _ = tcp.Close() }
+	t.Cleanup(closeTransport)
+
+	config := &ssh.ClientConfig{
+		User:            "test",
+		Timeout:         300 * time.Millisecond,
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := newClientConn(conn, "silent", config, closeTransport)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "timed out") {
+			t.Errorf("the handshake gives %v, want a timeout", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a timed out handshake waits for a close that blocks")
 	}
 }

@@ -238,6 +238,27 @@ func homeDir() (string, bool) {
 	return "", false
 }
 
+// expandPath expands the environment variables and a leading `~` in path, and
+// joins a relative path to baseDir, the folder of the config file that set it
+func expandPath(path string, baseDir string) (string, error) {
+	p := os.ExpandEnv(path)
+
+	// `~/x`, or `~\x` on Windows
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "~"+string(filepath.Separator)) {
+		home, ok := homeDir()
+		if !ok {
+			return "", fmt.Errorf("cannot expand ~ in %s: the home directory is unknown", path)
+		}
+		return filepath.Join(home, p[1:]), nil
+	}
+
+	if filepath.IsAbs(p) {
+		return p, nil
+	}
+
+	return filepath.Join(baseDir, p), nil
+}
+
 // ResolveLocalDir returns dir as an absolute path: `~` expands to the home
 // directory and a relative path is joined to baseDir, the folder of the config
 // file that set it. An empty dir stays empty.

@@ -1,6 +1,8 @@
 package core
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/alajmo/sake/core/test"
@@ -127,4 +129,28 @@ func TestEvaluateRange(t *testing.T) {
 
 	_, err = EvaluateRange("192.[1:2:1:2]")
 	test.IsError(t, err)
+}
+
+// An inventory shell with several flags gets each as its own argument
+func TestEvaluateInventoryShellWithSeveralFlags(t *testing.T) {
+	hosts, err := EvaluateInventory("sh -e -c", "", "echo 192.168.0.1", []string{}, []string{})
+	test.CheckErr(t, err)
+	test.CheckEqualStringArr(t, hosts, []string{"192.168.0.1"})
+}
+
+// A shell with no program fails the inventory instead of panicking
+func TestEvaluateInventoryShellWithoutProgram(t *testing.T) {
+	_, err := EvaluateInventory("  ", "", "echo 192.168.0.1", []string{}, []string{})
+	test.WantErr(t, err)
+}
+
+// A quoted path with spaces in an inventory shell is one argument
+func TestEvaluateInventoryShellQuotedPath(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "my inventory.sh")
+	if err := os.WriteFile(script, []byte("eval \"$1\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hosts, err := EvaluateInventory("sh '"+script+"'", "", "echo 192.168.0.1", []string{}, []string{})
+	test.CheckErr(t, err)
+	test.CheckEqualStringArr(t, hosts, []string{"192.168.0.1"})
 }
