@@ -1281,3 +1281,18 @@ func TestParseServersBastionAgent(t *testing.T) {
 		t.Errorf("the shared bastion is changed to %+v", shared[0])
 	}
 }
+
+// ParseServers finds a server's Host section whatever its case, as ssh does
+func TestParseServersIgnoresHostCase(t *testing.T) {
+	sshConfig := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(sshConfig, []byte("Host myhost\n  HostName 10.0.0.5\n  User deploy\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	servers := []dao.Server{{Name: "a", Host: "MyHost", Port: 22, User: "root"}}
+	if _, err := ParseServers(&sshConfig, &servers, &core.RunFlags{}, "inventory"); err != nil {
+		t.Fatal(err)
+	}
+	if servers[0].Host != "10.0.0.5" || servers[0].User != "deploy" {
+		t.Errorf("server is %s@%s, want deploy@10.0.0.5", servers[0].User, servers[0].Host)
+	}
+}

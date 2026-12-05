@@ -10,18 +10,24 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/gobwas/glob"
 	"github.com/kevinburke/ssh_config"
 )
 
 // SSHConfig is a user's ssh config
 type SSHConfig struct {
 	// The hosts that have a Host section of their own, with the settings of
-	// the wildcard sections that match them
+	// the wildcard sections that match them, by their name in lower case, as
+	// ssh ignores case. Look a host up with Host.
 	Hosts map[string]Endpoint
 
 	// The sections that set IdentityAgent, in the file's order
 	agents []agentSection
+}
+
+// Host returns the settings of a host that has a Host section of its own,
+// and empty settings for another host
+func (c *SSHConfig) Host(name string) Endpoint {
+	return c.Hosts[strings.ToLower(name)]
 }
 
 // IdentityAgentFor returns the IdentityAgent ssh uses for target, or "" if
@@ -88,12 +94,8 @@ func parseReader(r io.Reader, cfg string, in *includes) ([]*Endpoint, error) {
 				return err
 			}
 
-			g, err := glob.Compile(k)
-			if err != nil {
-				return fmt.Errorf("%s: invalid Host: %q: %w", cfg, k, err)
-			}
-
-			if g.Match(name) || (info.HostName != "" && g.Match(info.HostName)) {
+			patterns := strings.Fields(k)
+			if matchPatternList(patterns, name, true) || (info.HostName != "" && matchPatternList(patterns, info.HostName, true)) {
 				info = mergeHostinfo(info, v)
 			}
 
@@ -209,6 +211,9 @@ func parseInternal(r io.Reader, cfg string, in *includes) (*hostinfoMap, error) 
 		return nil, fmt.Errorf("failed to read config: %w", err)
 	}
 	var rb bytes.Buffer
+	// The patterns of each Host line, as the library drops the ! of a
+	// negated one
+	var hostLines [][]string
 	for _, line := range bytes.Split(bts, []byte("\n")) {
 		// The ssh_config library doesn't read Match, so a Match block becomes
 		// a Host section: Match all applies to every host, and the others
@@ -220,6 +225,9 @@ func parseInternal(r io.Reader, cfg string, in *includes) (*hostinfoMap, error) 
 			} else {
 				line = []byte("Host " + skippedMatchBlock)
 			}
+		}
+		if key, args := splitConfigLine(string(line)); key == "host" {
+			hostLines = append(hostLines, configFields(args))
 		}
 		if _, err := rb.Write(line); err != nil {
 			return nil, fmt.Errorf("failed to parse: %w", err)
@@ -236,9 +244,21 @@ func parseInternal(r io.Reader, cfg string, in *includes) (*hostinfoMap, error) 
 
 	infos := newHostinfoMap()
 
-	for _, h := range config.Hosts {
-		for _, pattern := range h.Patterns {
-			name := pattern.String()
+	for i, h := range config.Hosts {
+		// The library's first section is the implicit Host * before the
+		// first Host line
+		var patterns []string
+		if i == 0 && len(config.Hosts) == len(hostLines)+1 {
+			patterns = []string{"*"}
+		} else if i > 0 && len(config.Hosts) == len(hostLines)+1 {
+			patterns = hostLines[i-1]
+		} else {
+			for _, pattern := range h.Patterns {
+				patterns = append(patterns, pattern.String())
+			}
+		}
+
+		for _, name := range sectionKeys(patterns) {
 			if name == skippedMatchBlock {
 				continue
 			}
@@ -320,12 +340,38 @@ func parseInternal(r io.Reader, cfg string, in *includes) (*hostinfoMap, error) 
 // skippedMatchBlock is the Host a Match block that doesn't apply becomes
 const skippedMatchBlock = "sake-skipped-match-block"
 
+// sectionKeys returns the keys a Host section's settings are kept under, in
+// lower case, as ssh ignores case: each host it names, unless it's also
+// negated, and, if it has a wildcard (* or ?), its other patterns, negated
+// ones included, together, which split sees as a wildcard section
+func sectionKeys(patterns []string) []string {
+	var keys, others []string
+	wildcard := false
+	for _, pattern := range patterns {
+		pattern = strings.ToLower(pattern)
+		switch {
+		case strings.HasPrefix(pattern, "!"):
+			others = append(others, pattern)
+		case strings.ContainsAny(pattern, "*?"):
+			others = append(others, pattern)
+			wildcard = true
+		case matchPatternList(patterns, pattern, true):
+			keys = append(keys, pattern)
+		}
+	}
+	if wildcard {
+		keys = append(keys, strings.Join(others, " "))
+	}
+	return keys
+}
+
 func split(m *hostinfoMap) (*hostinfoMap, *hostinfoMap) {
 	wildcards := newHostinfoMap()
 	hosts := newHostinfoMap()
 	_ = m.forEach(func(k string, v hostinfo, _ error) error {
-		// FWIW the lib always returns at least one * section... no idea why.
-		if strings.Contains(k, "*") {
+		// A wildcard section's key has a wildcard, or a negated pattern
+		// with a blank before it. The library always adds a Host * section.
+		if strings.ContainsAny(k, "*? !") {
 			wildcards.set(k, v)
 			return nil
 		}

@@ -5,7 +5,6 @@ go 1.26.3
 require (
 	github.com/fsnotify/fsnotify v1.9.0
 	github.com/gdamore/tcell/v2 v2.13.7
-	github.com/gobwas/glob v0.2.3
 	github.com/jedib0t/go-pretty/v6 v6.6.5
 	github.com/kevinburke/ssh_config v1.2.0
 	github.com/kr/pretty v0.2.1

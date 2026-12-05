@@ -376,3 +376,45 @@ func TestSSHConfigQuotedValues(t *testing.T) {
 		t.Errorf("host a is %+v, want the identity file ~/.ssh/my key, user root and host name 10.0.0.1", a)
 	}
 }
+
+// Host patterns are matched as ssh matches them: ? is one character, a
+// negated pattern excludes a host, and case is ignored
+func TestSSHConfigHostPatterns(t *testing.T) {
+	content := `
+Host web1
+  Port 2201
+Host bad.lab
+  Port 2202
+Host good.lab
+  Port 2203
+Host MyHost
+  Port 2204
+Host web2 !web2
+  Port 2205
+Host web?
+  User deploy
+Host *.lab !bad.lab
+  User lab
+Host myhost
+  User mine
+`
+	config, err := parseSSHConfig(strings.NewReader(content), "config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]Endpoint{
+		"web1":     {Port: "2201", User: "deploy"},
+		"good.lab": {Port: "2203", User: "lab"},
+		"bad.lab":  {Port: "2202"},
+		"MYHOST":   {Port: "2204", User: "mine"},
+	} {
+		if got := config.Host(name); got.Port != want.Port || got.User != want.User {
+			t.Errorf("host %s has port %q and user %q, want %q and %q", name, got.Port, got.User, want.Port, want.User)
+		}
+	}
+	for _, name := range []string{"web?", "!bad.lab", "web2"} {
+		if _, ok := config.Hosts[name]; ok {
+			t.Errorf("%s is a host of its own", name)
+		}
+	}
+}

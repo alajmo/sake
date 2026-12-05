@@ -672,11 +672,11 @@ func ParseServers(
 	if err != nil {
 		return nil, err
 	}
-	cfg := sshConfig.Hosts
+	cfg := sshConfig.Host
 
 	var errConnects []ErrConnect
 	for i := range *servers {
-		serv := cfg[(*servers)[i].Host]
+		serv := cfg((*servers)[i].Host)
 		// The bastions are resolved in place below, and the slice may be
 		// shared, like with the config across the tasks of a run
 		(*servers)[i].Bastions = slices.Clone((*servers)[i].Bastions)
@@ -696,12 +696,12 @@ func ParseServers(
 		// In-case sake has bastions defined, then skip resolving
 		// TODO: Refactor this part
 		if proxyJump := serv.ProxyJump; proxyJump != "" && len((*servers)[i].Bastions) == 0 {
-			if hostName := cfg[proxyJump].HostName; hostName != "" {
+			if hostName := cfg(proxyJump).HostName; hostName != "" {
 				// 1. proxyjump alias
 				bastionHost := hostName
 				bastionPort := (*servers)[i].Port
 				bastionUser := (*servers)[i].User
-				port := cfg[proxyJump].Port
+				port := cfg(proxyJump).Port
 				if port != "" {
 					p, err := strconv.ParseUint(port, 10, 16)
 					if err != nil {
@@ -718,7 +718,7 @@ func ParseServers(
 					bastionPort = uint16(p)
 				}
 
-				user := cfg[proxyJump].User
+				user := cfg(proxyJump).User
 				if user != "" {
 					bastionUser = user
 				}
@@ -753,7 +753,7 @@ func ParseServers(
 						Host:          host,
 						User:          user,
 						Port:          port,
-						IdentityAgent: sshConfig.IdentityAgentFor(core.SSHTarget{Host: host, HostName: cfg[host].HostName, User: cmp.Or(cfg[host].User, user)}),
+						IdentityAgent: sshConfig.IdentityAgentFor(core.SSHTarget{Host: host, HostName: cfg(host).HostName, User: cmp.Or(cfg(host).User, user)}),
 					}
 					(*servers)[i].Bastions = append((*servers)[i].Bastions, bastion)
 				}
@@ -764,14 +764,14 @@ func ParseServers(
 				// The bastion's own agent, as with ssh, by its host as written
 				(*servers)[i].Bastions[j].IdentityAgent = sshConfig.IdentityAgentFor(core.SSHTarget{
 					Host:     bastion.Host,
-					HostName: cfg[bastion.Host].HostName,
-					User:     cmp.Or(cfg[bastion.Host].User, bastion.User),
+					HostName: cfg(bastion.Host).HostName,
+					User:     cmp.Or(cfg(bastion.Host).User, bastion.User),
 				})
-				if bastionHost := cfg[bastion.Host].HostName; bastionHost != "" {
+				if bastionHost := cfg(bastion.Host).HostName; bastionHost != "" {
 					bastionPort := (*servers)[i].Port
 					bastionUser := (*servers)[i].User
-					if cfg[bastion.Host].Port != "" {
-						p, err := strconv.ParseUint(cfg[bastion.Host].Port, 10, 16)
+					if cfg(bastion.Host).Port != "" {
+						p, err := strconv.ParseUint(cfg(bastion.Host).Port, 10, 16)
 						if err != nil {
 							errConnect := &ErrConnect{
 								Name:   (*servers)[i].Name,
@@ -786,8 +786,8 @@ func ParseServers(
 						bastionPort = uint16(p)
 					}
 
-					if cfg[bastion.Host].User != "" {
-						bastionUser = cfg[bastion.Host].User
+					if cfg(bastion.Host).User != "" {
+						bastionUser = cfg(bastion.Host).User
 					}
 
 					(*servers)[i].Bastions[j].Host = bastionHost
