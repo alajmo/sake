@@ -971,12 +971,14 @@ func CreateInventoryServers(inputHost string, i int, server Server, userArgs []s
 	}...)
 	serverEnvs = append(serverEnvs, userArgs...)
 
+	// The bastions are copied, as ParseServers resolves each host's bastion
+	// aliases in place
 	iServer := &Server{
 		Name:         fmt.Sprintf("%s-%d", server.Name, i),
 		Group:        server.Group,
 		Desc:         server.Desc,
 		Host:         host,
-		Bastions:     server.Bastions,
+		Bastions:     slices.Clone(server.Bastions),
 		User:         user,
 		Port:         port,
 		Local:        server.Local,

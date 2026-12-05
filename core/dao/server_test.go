@@ -249,4 +249,10 @@ func TestCreateInventoryServers(t *testing.T) {
 			t.Errorf("host %d has bastions %v, want the parent's", i, servers[i].Bastions)
 		}
 	}
+
+	// Each host has its own copy, which ParseServers changes in place
+	servers[0].Bastions[0].User = "changed"
+	if servers[1].Bastions[0].User != "test" || parent.Bastions[0].User != "test" {
+		t.Error("inventory hosts share their bastions")
+	}
 }
