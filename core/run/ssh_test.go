@@ -1136,3 +1136,31 @@ func TestSetClientsAgentTimesOut(t *testing.T) {
 		t.Fatal("an agent that never answers hangs the run")
 	}
 }
+
+// The identity file's key is offered first, also when it's in the agent with
+// more keys than the server's MaxAuthTries (6), which would end the login
+// before the agent's order reaches it
+func TestSetClientsOffersIdentityKeyFirst(t *testing.T) {
+	var privs []ed25519.PrivateKey
+	for i := 0; i < 6; i++ {
+		_, _, priv := writeKey(t, "")
+		privs = append(privs, priv)
+	}
+	identity, pub, priv := writeKey(t, "")
+	pubFile := writePubFile(t, identity, pub)
+	privs = append(privs, priv)
+	startAgent(t, privs...)
+
+	servers := []dao.Server{{Name: "remote", Host: "127.0.0.1", Port: startSSHServer(t, pub), User: "test", IdentityFile: &identity, PubFile: pubFile}}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	runner := &Run{Servers: servers, Task: task, Config: dao.Config{DefaultTimeout: 5, DisableVerifyHost: true}, NoPrompt: true}
+
+	unreachable, err := runner.SetClients(task, &core.RunFlags{}, 2, make(chan Client, 2), make(chan ErrConnect, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(runner.CleanupClients)
+	if len(unreachable) > 0 {
+		t.Errorf("the server is unreachable: %+v", unreachable)
+	}
+}

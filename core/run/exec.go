@@ -2,6 +2,7 @@ package run
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -310,6 +311,7 @@ func (run *Run) RunTask(
 
 type Signers struct {
 	agents     map[string][]ssh.Signer   // server name -> the keys of its ssh-agent
+	agentKeys  map[string]ssh.Signer     // server name -> its agent's key for its identity file
 	identities map[string]ssh.Signer     // identityFile -> signer
 	passwords  map[string]ssh.AuthMethod // password -> signer
 }
@@ -458,6 +460,7 @@ func (run *Run) SetClients(
 
 	signers := Signers{
 		agents:     make(map[string][]ssh.Signer),
+		agentKeys:  make(map[string]ssh.Signer),
 		identities: make(map[string]ssh.Signer),
 		passwords:  make(map[string]ssh.AuthMethod),
 	}
@@ -1112,11 +1115,12 @@ func populateSigners(ctx context.Context, server dao.Server, signers *Signers, n
 			return err
 		}
 
-		// The server signs with its agent's keys, so the key isn't loaded.
-		// It's not kept with the identity file either, as another server with
-		// the same identity file can use another agent, or none.
+		// The server signs with its agent's key, so the file isn't loaded.
+		// It's kept for the server, not the identity file, as another server
+		// with the same identity file can use another agent, or none.
 		for _, key := range signers.agents[server.Name] {
 			if ssh.FingerprintSHA256(key.PublicKey()) == fp {
+				signers.agentKeys[server.Name] = key
 				return nil
 			}
 		}
@@ -1149,18 +1153,31 @@ func populateSigners(ctx context.Context, server dao.Server, signers *Signers, n
 	}
 }
 
-func getAuthMethod(server dao.Server, signers *Signers) []ssh.AuthMethod {
-	var authMethods []ssh.AuthMethod
-	var publicKeys []ssh.Signer
-
-	publicKeys = append(publicKeys, signers.agents[server.Name]...)
-
-	if server.IdentityFile != nil {
-		pubKey, found := signers.identities[*server.IdentityFile]
-		if found {
-			publicKeys = append(publicKeys, pubKey)
+// serverKeys returns the keys a server offers: its identity file's key first,
+// from its agent or the file, as ssh offers the IdentityFile first, and then
+// its agent's other keys. A server ends the login after MaxAuthTries keys (6
+// by default), so with many keys in the agent the right one could come too
+// late.
+func serverKeys(server dao.Server, signers *Signers) []ssh.Signer {
+	var keys []ssh.Signer
+	identityKey, found := signers.agentKeys[server.Name]
+	if !found && server.IdentityFile != nil {
+		identityKey, found = signers.identities[*server.IdentityFile]
+	}
+	if found {
+		keys = append(keys, identityKey)
+	}
+	for _, key := range signers.agents[server.Name] {
+		if !found || !bytes.Equal(key.PublicKey().Marshal(), identityKey.PublicKey().Marshal()) {
+			keys = append(keys, key)
 		}
 	}
+	return keys
+}
+
+func getAuthMethod(server dao.Server, signers *Signers) []ssh.AuthMethod {
+	var authMethods []ssh.AuthMethod
+	publicKeys := serverKeys(server, signers)
 
 	if len(publicKeys) > 0 {
 		authMethods = append(authMethods, ssh.PublicKeys(publicKeys...))
