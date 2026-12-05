@@ -32,6 +32,11 @@ func splitShell(shell string, escapes bool) ([]string, error) {
 				inWord = false
 			}
 		case c == '\\' && escapes:
+			// A backslash-newline joins lines, and is left out
+			if i+1 < len(shell) && shell[i+1] == '\n' {
+				i++
+				continue
+			}
 			inWord = true
 			if i+1 < len(shell) {
 				i++
@@ -53,9 +58,16 @@ func splitShell(shell string, escapes bool) ([]string, error) {
 					closed = true
 					break
 				}
-				// In double quotes a backslash only escapes these
-				if escapes && shell[i] == '\\' && i+1 < len(shell) && strings.IndexByte("\"\\$`", shell[i+1]) >= 0 {
-					i++
+				// In double quotes a backslash only escapes these, and a
+				// backslash-newline is left out
+				if escapes && shell[i] == '\\' && i+1 < len(shell) {
+					if shell[i+1] == '\n' {
+						i++
+						continue
+					}
+					if strings.IndexByte("\"\\$`", shell[i+1]) >= 0 {
+						i++
+					}
 				}
 				word.WriteByte(shell[i])
 			}

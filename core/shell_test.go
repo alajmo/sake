@@ -20,6 +20,10 @@ func TestSplitShell(t *testing.T) {
 		{`sh 'it'\''s'`, []string{"sh", "it's"}},
 		{`sh ''`, []string{"sh", ""}},
 		{`sh a"b c"d`, []string{"sh", "ab cd"}},
+		{"bash \\\n  -e \\\n  -c", []string{"bash", "-e", "-c"}},
+		{"sh /opt/wr\\\nap.sh", []string{"sh", "/opt/wrap.sh"}},
+		{"sh \"/opt/my \\\ntools\"", []string{"sh", "/opt/my tools"}},
+		{"sh '/opt/a\\\nb'", []string{"sh", "/opt/a\\\nb"}},
 	}
 	for _, tt := range tests {
 		got, err := splitShell(tt.shell, true)
