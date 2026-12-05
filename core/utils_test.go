@@ -38,4 +38,7 @@ func TestParseHostName(t *testing.T) {
 	checkEqHost(t, "resolved", "test", 33, "resolved", "test", 33)
 	checkEqHost(t, "resolved.com", "test", 33, "resolved.com", "test", 33)
 	checkEqHost(t, "user@resolved", "test", 33, "resolved", "user", 33)
+	checkEqHost(t, "resolved:44", "test", 33, "resolved", "test", 44)
+	checkEqHost(t, "user@resolved:44", "test", 33, "resolved", "user", 44)
+	checkEqHost(t, "resolved.com:44", "test", 33, "resolved.com", "test", 44)
 }

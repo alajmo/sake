@@ -204,6 +204,16 @@ func ParseHostName(hostname string, defaultUser string, defaultPort uint16) (str
 		}
 	}
 
+	// A host name with a port, like jump:2222, which isn't an IPv6 address
+	if getIPType(host) == 6 && strings.Count(host, ":") == 1 {
+		at := strings.LastIndex(host, ":")
+		p, err := strconv.ParseUint(host[at+1:], 10, 16)
+		if err != nil {
+			return "", "", 22, fmt.Errorf("failed to parse %s: %w", hostname, err)
+		}
+		return user, host[:at], uint16(p), nil
+	}
+
 	// We check this when user has specified port in ip address:
 	// Valid:
 	//  - 192.168.0.1:port
