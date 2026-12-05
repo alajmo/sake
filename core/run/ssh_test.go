@@ -1166,3 +1166,23 @@ func TestSetClientsOffersIdentityKeyFirst(t *testing.T) {
 		t.Errorf("the server is unreachable: %+v", unreachable)
 	}
 }
+
+// A server whose agent can't be reached, and which then refuses its identity
+// file, is unreachable with the agent's error, which may be the cause
+func TestSetClientsRefusedReasonNamesAgent(t *testing.T) {
+	identity, _, _ := writeKey(t, "")
+	_, authorized, _ := writeKey(t, "")
+	dead := filepath.Join(t.TempDir(), "agent.sock")
+	servers := []dao.Server{{Name: "remote", Host: "127.0.0.1", Port: startSSHServer(t, authorized), User: "test", IdentityFile: &identity, IdentityAgent: dead}}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	runner := &Run{Servers: servers, Task: task, Config: dao.Config{DefaultTimeout: 5, DisableVerifyHost: true}, NoPrompt: true}
+
+	unreachable, err := runner.SetClients(task, &core.RunFlags{}, 2, make(chan Client, 2), make(chan ErrConnect, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(runner.CleanupClients)
+	if len(unreachable) != 1 || !strings.Contains(unreachable[0].Reason, "unable to authenticate") || !strings.Contains(unreachable[0].Reason, dead) {
+		t.Errorf("unreachable servers are %+v, want remote, refused, with the agent's error", unreachable)
+	}
+}

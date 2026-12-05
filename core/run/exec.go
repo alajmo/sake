@@ -592,6 +592,10 @@ func (run *Run) SetClients(
 		if passErr, ok := passphraseErrs[err.Name]; ok {
 			err.Reason = fmt.Sprintf("%s; %s", err.Reason, passErr)
 		}
+		// The server connected without its agent, which may have the key
+		if agentErr, ok := serverAgentErrs[err.Name]; ok {
+			err.Reason = fmt.Sprintf("%s; %s", err.Reason, agentErr)
+		}
 		unreachable = append(unreachable, err)
 	}
 
