@@ -450,10 +450,12 @@ func (run *Run) SetClients(
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 
-	agentSigners, err := GetSSHAgentSigners()
+	// Returning waits for the connections, so the agent is done signing
+	agentSigners, closeAgent, err := GetSSHAgentSigners()
 	if err != nil {
 		return []ErrConnect{}, err
 	}
+	defer closeAgent()
 
 	signers := Signers{
 		agentSigners: agentSigners,

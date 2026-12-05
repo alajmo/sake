@@ -55,9 +55,11 @@ func writeKey(t *testing.T, passphrase string) (string, ssh.PublicKey, ed25519.P
 	return path, sshPub, priv
 }
 
-// startAgent serves an ssh-agent with keys, at SSH_AUTH_SOCK
-func startAgent(t *testing.T, keys ...ed25519.PrivateKey) {
+// startAgent serves an ssh-agent with keys, at SSH_AUTH_SOCK, and returns the
+// number of connections open to it
+func startAgent(t *testing.T, keys ...ed25519.PrivateKey) func() int64 {
 	t.Helper()
+	var open atomic.Int64
 	keyring := agent.NewKeyring()
 	for _, key := range keys {
 		if err := keyring.Add(agent.AddedKey{PrivateKey: key}); err != nil {
@@ -84,10 +86,16 @@ func startAgent(t *testing.T, keys ...ed25519.PrivateKey) {
 			if err != nil {
 				return
 			}
-			go func() { _ = agent.ServeAgent(keyring, conn) }()
+			open.Add(1)
+			go func() {
+				_ = agent.ServeAgent(keyring, conn)
+				_ = conn.Close()
+				open.Add(-1)
+			}()
 		}
 	}()
 	t.Setenv("SSH_AUTH_SOCK", sock)
+	return open.Load
 }
 
 // startSSHServer serves SSH on localhost, accepting only the key authorized,
@@ -620,5 +628,26 @@ func TestFailingBastionNamesTheServer(t *testing.T) {
 	u := unreachable[0]
 	if u.Name != "behind" || u.Host != "10.0.0.9" || u.User != "deploy" || u.Port != 2222 || !strings.HasPrefix(u.Reason, "bastion 127.0.0.1:1: ") {
 		t.Errorf("unreachable server is %+v, want behind (deploy@10.0.0.9:2222) with the bastion 127.0.0.1:1 in the reason", u)
+	}
+}
+
+// SetClients closes its connection to the ssh-agent once it's connected
+func TestSetClientsClosesAgentConnection(t *testing.T) {
+	identity, pub, priv := writeKey(t, "secret")
+	agentConns := startAgent(t, priv)
+	servers := []dao.Server{{Name: "remote", Host: "127.0.0.1", Port: startSSHServer(t, pub), User: "test", IdentityFile: &identity}}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	runner := &Run{Servers: servers, Task: task, Config: dao.Config{DefaultTimeout: 5, DisableVerifyHost: true}, NoPrompt: true, Canceler: NewCanceler()}
+
+	unreachable, err := runner.SetClients(task, &core.RunFlags{}, 2, make(chan Client, 2), make(chan ErrConnect, 2))
+	if err != nil || len(unreachable) > 0 {
+		t.Fatalf("connecting gives %v, %+v", err, unreachable)
+	}
+	t.Cleanup(runner.CleanupClients)
+
+	for deadline := time.Now().Add(5 * time.Second); agentConns() > 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d connections to the agent are still open", agentConns())
+		}
 	}
 }

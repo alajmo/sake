@@ -438,21 +438,27 @@ func shellQuote(s string) string {
 	return `'` + strings.ReplaceAll(s, `'`, `'\''`) + `'`
 }
 
-func GetSSHAgentSigners() ([]ssh.Signer, error) {
-	// Load keys from SSH Agent if it's running
+// GetSSHAgentSigners returns the keys of the running ssh-agent, if any, and a
+// func that closes the connection to it. The signers sign through that
+// connection, so close it once the SSH connections are made.
+func GetSSHAgentSigners() ([]ssh.Signer, func(), error) {
 	sockPath, found := os.LookupEnv("SSH_AUTH_SOCK")
-	if found {
-		sock, err := net.Dial("unix", sockPath)
-		if err != nil {
-			return []ssh.Signer{}, err
-		} else {
-			agent := agent.NewClient(sock)
-			s, err := agent.Signers()
-			return s, err
-		}
+	if !found {
+		return []ssh.Signer{}, func() {}, nil
 	}
 
-	return []ssh.Signer{}, nil
+	sock, err := net.Dial("unix", sockPath)
+	if err != nil {
+		return []ssh.Signer{}, func() {}, err
+	}
+	closeSock := func() { _ = sock.Close() }
+
+	s, err := agent.NewClient(sock).Signers()
+	if err != nil {
+		closeSock()
+		return nil, func() {}, err
+	}
+	return s, closeSock, nil
 }
 
 func GetPasswordAuth(ctx context.Context, server dao.Server) (ssh.AuthMethod, error) {
