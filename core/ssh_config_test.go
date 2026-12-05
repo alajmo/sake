@@ -1,6 +1,8 @@
 package core
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -74,6 +76,74 @@ func TestSSHConfigWithoutIdentityAgent(t *testing.T) {
 	for _, host := range []string{"a", "b"} {
 		if got := config.IdentityAgent(host); got != "" {
 			t.Errorf("IdentityAgent(%q) = %q, want none", host, got)
+		}
+	}
+}
+
+// IdentityAgent is read as ssh reads it: the first value of the sections that
+// match, in the file's order
+func TestSSHConfigIdentityAgentLikeSSH(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		host    string
+		want    string
+	}{
+		{"an earlier wildcard wins", "Host *.lab\n  IdentityAgent /a.sock\n\nHost *\n  IdentityAgent /b.sock\n", "vm.lab", "/a.sock"},
+		{"an earlier Host * wins over the host's own", "Host *\n  IdentityAgent /b.sock\n\nHost own\n  IdentityAgent none\n", "own", "/b.sock"},
+		{"before any Host", "IdentityAgent /top.sock\nHost own\n  IdentityAgent /own.sock\n", "own", "/top.sock"},
+		{"the first value of a section", "Host a\n  IdentityAgent /1.sock\n  IdentityAgent /2.sock\n", "a", "/1.sock"},
+		{"a Match block doesn't apply", "Host a\n  User root\nMatch exec \"test -S /1p.sock\"\n  IdentityAgent /1p.sock\n", "a", ""},
+		{"a Match block doesn't apply to the implicit Host *", "Match exec \"test -S /1p.sock\"\n  IdentityAgent /1p.sock\nHost *\n  IdentityAgent /b.sock\n", "a", "/b.sock"},
+		{"Match all applies", "Match all\n  IdentityAgent /all.sock\n", "a", "/all.sock"},
+		{"? is one character", "Host web?\n  IdentityAgent /q.sock\n", "web1", "/q.sock"},
+		{"? isn't two characters", "Host web?\n  IdentityAgent /q.sock\n", "web12", ""},
+		{"a negated pattern", "Host *.lab !bad.lab\n  IdentityAgent /a.sock\n", "bad.lab", ""},
+		{"a pattern next to a negated one", "Host *.lab !bad.lab\n  IdentityAgent /a.sock\n", "good.lab", "/a.sock"},
+		{"case is ignored", "Host Web.LAB\n  IdentityAgent /a.sock\n", "web.lab", "/a.sock"},
+		{"= between keyword and value", "Host a\n  IdentityAgent=/eq.sock\n", "a", "/eq.sock"},
+		{"= with blanks", "Host a\n  IdentityAgent = \"/my agent.sock\"\n", "a", "/my agent.sock"},
+		{"a tab", "Host a\n\tIdentityAgent\t/tab.sock\n", "a", "/tab.sock"},
+		{"several patterns", "Host a b\n  IdentityAgent /ab.sock\n", "b", "/ab.sock"},
+	}
+	for _, tt := range tests {
+		config, err := parseSSHConfig(strings.NewReader(tt.content), "config")
+		if err != nil {
+			t.Errorf("%s: %v", tt.name, err)
+			continue
+		}
+		if got := config.IdentityAgent(tt.host); got != tt.want {
+			t.Errorf("%s: IdentityAgent(%q) = %q, want %q", tt.name, tt.host, got, tt.want)
+		}
+	}
+}
+
+// An included file's sections apply in its place, only where the section
+// that includes it does. A relative path is in ~/.ssh, and it can be a glob.
+func TestSSHConfigIdentityAgentInclude(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, ".ssh", "conf.d"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, content string) {
+		if err := os.WriteFile(filepath.Join(home, ".ssh", name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("conf.d/1password", "Host other\n  IdentityAgent /1p.sock\n")
+	write("lab", "IdentityAgent /lab.sock\n")
+
+	// As indentation means nothing, an Include after a Host line is in that
+	// section, so the global one comes first
+	content := "Include conf.d/*\n\nHost *.lab\n  Include ~/.ssh/lab\n\nHost *\n  IdentityAgent /b.sock\n"
+	config, err := parseSSHConfig(strings.NewReader(content), "config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for host, want := range map[string]string{"vm.lab": "/lab.sock", "other": "/1p.sock", "elsewhere": "/b.sock"} {
+		if got := config.IdentityAgent(host); got != want {
+			t.Errorf("IdentityAgent(%q) = %q, want %q", host, got, want)
 		}
 	}
 }
