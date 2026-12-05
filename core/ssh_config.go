@@ -210,8 +210,16 @@ func parseInternal(r io.Reader, cfg string) (*hostinfoMap, error) {
 	}
 	var rb bytes.Buffer
 	for _, line := range bytes.Split(bts, []byte("\n")) {
-		if bytes.HasPrefix(bytes.TrimSpace(bytes.ToLower(line)), []byte("match")) {
-			continue
+		// The ssh_config library doesn't read Match, so a Match block becomes
+		// a Host section: Match all applies to every host, and the others
+		// to none, as their criteria aren't evaluated. Else the block's
+		// settings would join the section before it.
+		if key, args := splitConfigLine(string(line)); key == "match" {
+			if strings.EqualFold(args, "all") {
+				line = []byte("Host *")
+			} else {
+				line = []byte("Host " + skippedMatchBlock)
+			}
 		}
 		if _, err := rb.Write(line); err != nil {
 			return nil, fmt.Errorf("failed to parse: %w", err)
@@ -231,6 +239,9 @@ func parseInternal(r io.Reader, cfg string) (*hostinfoMap, error) {
 	for _, h := range config.Hosts {
 		for _, pattern := range h.Patterns {
 			name := pattern.String()
+			if name == skippedMatchBlock {
+				continue
+			}
 			info, _ := infos.get(name)
 			for _, n := range h.Nodes {
 				node := strings.TrimSpace(n.String())
@@ -296,6 +307,9 @@ func parseInternal(r io.Reader, cfg string) (*hostinfoMap, error) {
 
 	return infos, nil
 }
+
+// skippedMatchBlock is the Host a Match block that doesn't apply becomes
+const skippedMatchBlock = "sake-skipped-match-block"
 
 func split(m *hostinfoMap) (*hostinfoMap, *hostinfoMap) {
 	wildcards := newHostinfoMap()

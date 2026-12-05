@@ -185,3 +185,23 @@ func TestSSHConfigKeyValue(t *testing.T) {
 		t.Errorf("host a is %+v, want user root, port 2222, host name 10.0.0.1 and identity file ~/.ssh/a", a)
 	}
 }
+
+// A Match block's settings don't join the section before it: Match all
+// applies to every host, and the others, whose criteria aren't evaluated,
+// to none
+func TestSSHConfigMatchBlocks(t *testing.T) {
+	content := "Host a\n  HostName 10.0.0.1\nMatch exec \"test -S /1p.sock\"\n  User deploy\n  Port 2200\nMatch all\n  Port 2222\nHost b\n  HostName 10.0.0.2\n"
+	config, err := parseSSHConfig(strings.NewReader(content), "config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b"} {
+		host := config.Hosts[name]
+		if host.User != "" || host.Port != "2222" {
+			t.Errorf("host %s has user %q and port %q, want no user, from the Match exec block, and port 2222, from Match all", name, host.User, host.Port)
+		}
+	}
+	if _, ok := config.Hosts[skippedMatchBlock]; ok {
+		t.Error("a skipped Match block is a host")
+	}
+}
