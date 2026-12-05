@@ -5,7 +5,7 @@
 ### Fixes
 
 - Use the ssh-agent that `IdentityAgent` sets in the ssh config, like 1Password's, also from a `Host *` section, instead of only `SSH_AUTH_SOCK`. A quoted path, `~`, `${VAR}`, `$VAR`, `SSH_AUTH_SOCK` and `none` are read as ssh reads them
-- Only connect to the ssh-agent when a remote server uses it, so a run with only local servers no longer fails on a broken `SSH_AUTH_SOCK`
+- An ssh-agent that can't be reached no longer fails the whole run: a server still connects with its `identity_file` or `password`, as with ssh, and one with neither is unreachable with the agent's error. The agent is only opened when a remote server uses it
 
 ## 0.16.0
 

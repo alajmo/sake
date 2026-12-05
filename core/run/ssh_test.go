@@ -950,3 +950,44 @@ func TestParseServersSetsIdentityAgent(t *testing.T) {
 		t.Errorf("alias has host %q, want its HostName", servers[1].Host)
 	}
 }
+
+// An agent that can't be reached, like a 1Password agent set under Host * on
+// a machine without it, doesn't fail the run: a server still connects with its
+// identity file, as with ssh, and one with no other way is unreachable
+func TestSetClientsWithoutReachableAgent(t *testing.T) {
+	identity, pub, _ := writeKey(t, "")
+	dead := filepath.Join(t.TempDir(), "agent.sock")
+	t.Setenv("SSH_AUTH_SOCK", dead)
+
+	port := startSSHServer(t, pub)
+	servers := []dao.Server{
+		{Name: "identity", Host: "127.0.0.1", Port: port, User: "test", IdentityFile: &identity, IdentityAgent: dead},
+		{Name: "agent-only", Host: "127.0.0.1", Port: port, User: "test", IdentityAgent: dead},
+		{Name: "env-agent-only", Host: "127.0.0.1", Port: port, User: "test"},
+	}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	runner := &Run{Servers: servers, Task: task, Config: dao.Config{DefaultTimeout: 5, DisableVerifyHost: true}, NoPrompt: true}
+
+	numClients := len(servers) * 2
+	unreachable, err := runner.SetClients(task, &core.RunFlags{}, numClients, make(chan Client, numClients), make(chan ErrConnect, numClients))
+	if err != nil {
+		t.Fatalf("an agent that can't be reached fails the run: %v", err)
+	}
+	t.Cleanup(runner.CleanupClients)
+
+	if _, ok := runner.RemoteClients["identity"]; !ok {
+		t.Errorf("the server doesn't connect with its identity file, unreachable servers are %+v", unreachable)
+	}
+	reasons := make(map[string]string)
+	for _, u := range unreachable {
+		reasons[u.Name] = u.Reason
+	}
+	for _, name := range []string{"agent-only", "env-agent-only"} {
+		if !strings.Contains(reasons[name], "ssh-agent") || !strings.Contains(reasons[name], dead) {
+			t.Errorf("%s is unreachable with %q, want the agent's error", name, reasons[name])
+		}
+	}
+	if len(unreachable) != 2 {
+		t.Errorf("unreachable servers are %+v, want the two with only the agent", unreachable)
+	}
+}

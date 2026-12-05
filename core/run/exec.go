@@ -461,11 +461,16 @@ func (run *Run) SetClients(
 		passwords:  make(map[string]ssh.AuthMethod),
 	}
 
+	var noSigner []ErrConnect
+	skipRemote := make(map[string]bool)
+	passphraseErrs := make(map[string]error)
+
 	// Each remote server uses the ssh-agent its IdentityAgent names, or the
 	// one at SSH_AUTH_SOCK. An agent is opened once, only if a remote server
 	// uses it. Returning waits for the connections, so the agents are done
 	// signing when they're closed.
 	agentKeys := make(map[string][]ssh.Signer) // socket -> keys
+	agentErrs := make(map[string]error)        // socket -> why it can't be used
 	var closeAgents []func()
 	defer func() {
 		for _, closeAgent := range closeAgents {
@@ -477,32 +482,39 @@ func (run *Run) SetClients(
 			continue
 		}
 		sock, err := agentSocket(server.IdentityAgent)
-		if err != nil {
-			return []ErrConnect{}, err
-		}
-		if sock == "" {
-			continue
-		}
-		keys, opened := agentKeys[sock]
-		if !opened {
-			var closeAgent func()
-			keys, closeAgent, err = getAgentSigners(sock)
-			if err != nil {
-				return []ErrConnect{}, err
+		if err == nil && sock != "" {
+			if _, opened := agentKeys[sock]; !opened && agentErrs[sock] == nil {
+				keys, closeAgent, dialErr := getAgentSigners(sock)
+				if dialErr != nil {
+					agentErrs[sock] = fmt.Errorf("ssh-agent: %w", dialErr)
+				} else {
+					closeAgents = append(closeAgents, closeAgent)
+					agentKeys[sock] = keys
+				}
 			}
-			closeAgents = append(closeAgents, closeAgent)
-			agentKeys[sock] = keys
+			signers.agents[server.Name] = agentKeys[sock]
+			err = agentErrs[sock]
 		}
-		signers.agents[server.Name] = keys
+
+		// Without its agent a server still connects with its identity file
+		// or password, as with ssh. With neither, it's unreachable, and the
+		// other servers still run.
+		if err != nil && server.IdentityFile == nil && server.Password == nil {
+			skipRemote[server.Name] = true
+			noSigner = append(noSigner, ErrConnect{
+				Name:   server.Name,
+				User:   server.User,
+				Host:   server.Host,
+				Port:   server.Port,
+				Reason: err.Error(),
+			})
+		}
 	}
 
 	// With NoPrompt, a server whose identity file needs a passphrase connects
 	// with the ssh-agent's keys, as the key may be there (it's only matched by
 	// the .pub file next to it). Without agent keys it's unreachable, and the
 	// other servers still run.
-	var noSigner []ErrConnect
-	skipRemote := make(map[string]bool)
-	passphraseErrs := make(map[string]error)
 	for _, server := range run.Servers {
 		// A local server doesn't connect over SSH, so it needs no key or
 		// password, and asking for its key's passphrase would only be in the way
