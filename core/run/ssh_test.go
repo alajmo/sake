@@ -1318,3 +1318,31 @@ func TestParseServersIgnoresHostCase(t *testing.T) {
 		}
 	}
 }
+
+// --user and --identity-file win over the ssh config, as ssh -l and -i do
+func TestParseServersFlagsWinOverSSHConfig(t *testing.T) {
+	configKey, configPub, _ := writeKey(t, "")
+	writePubFile(t, configKey, configPub)
+	sshConfig := filepath.Join(t.TempDir(), "config")
+	content := "Host a\n  HostName 10.0.0.5\n  User deploy\n  IdentityFile " + configKey + "\n"
+	if err := os.WriteFile(sshConfig, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	servers := []dao.Server{{Name: "a", Host: "a", Port: 22, User: "root"}}
+	if _, err := ParseServers(&sshConfig, &servers, &core.RunFlags{}, "inventory"); err != nil {
+		t.Fatal(err)
+	}
+	if servers[0].User != "deploy" || servers[0].IdentityFile == nil || *servers[0].IdentityFile != configKey {
+		t.Errorf("without flags the server is %s with %v, want deploy with %s", servers[0].User, servers[0].IdentityFile, configKey)
+	}
+
+	servers = []dao.Server{{Name: "a", Host: "a", Port: 22, User: "root"}}
+	flags := &core.RunFlags{User: "admin", IdentityFile: "/flag/id_ed25519"}
+	if _, err := ParseServers(&sshConfig, &servers, flags, "inventory"); err != nil {
+		t.Fatal(err)
+	}
+	if servers[0].User != "admin" || servers[0].IdentityFile == nil || *servers[0].IdentityFile != "/flag/id_ed25519" {
+		t.Errorf("with flags the server is %s with %v, want admin with /flag/id_ed25519", servers[0].User, *servers[0].IdentityFile)
+	}
+}

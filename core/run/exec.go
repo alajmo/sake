@@ -696,7 +696,7 @@ func ParseServers(
 		(*servers)[i].IdentityAgent = sshConfig.IdentityAgentFor(core.SSHTarget{
 			Host:     (*servers)[i].Host,
 			HostName: serv.HostName,
-			User:     cmp.Or(serv.User, (*servers)[i].User),
+			User:     cmp.Or(runFlags.User, serv.User, (*servers)[i].User),
 		})
 		// Bastion resolve, for instance, host: server-1 has an entry in ssh config
 		// that has ProxyJump, ProxyJump alias or if in sake it has a bastion: server-1
@@ -807,8 +807,9 @@ func ParseServers(
 			}
 		}
 
-		// IdentityFile
-		if len(serv.IdentityFiles) > 0 {
+		// IdentityFile, unless --identity-file sets it, as ssh -i wins over
+		// the ssh config
+		if len(serv.IdentityFiles) > 0 && runFlags.IdentityFile == "" {
 			iFile, err := core.ExpandPath(serv.IdentityFiles[0])
 			if err != nil {
 				errConnect := &ErrConnect{
@@ -859,9 +860,9 @@ func ParseServers(
 			(*servers)[i].Host = hostNameAsWritten(host, (*servers)[i].Host)
 		}
 
-		// User
+		// User, unless --user sets it, as ssh -l wins over the ssh config
 		user := serv.User
-		if user != "" {
+		if user != "" && runFlags.User == "" {
 			(*servers)[i].User = user
 		}
 
