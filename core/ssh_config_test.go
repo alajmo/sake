@@ -147,3 +147,27 @@ func TestSSHConfigIdentityAgentInclude(t *testing.T) {
 		}
 	}
 }
+
+// What the IdentityAgent reader can't read is skipped, and the parse goes on,
+// as a config that sake read before must still be read
+func TestSSHConfigIdentityAgentSkipsUnreadable(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	// A glob that matches a directory, and a file that includes itself
+	if err := os.MkdirAll(filepath.Join(home, ".ssh", "conf.d", "subdir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	loop := filepath.Join(home, ".ssh", "conf.d", "loop")
+	if err := os.WriteFile(loop, []byte("Include conf.d/lo*\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	content := "Include conf.d/*\nHost a\n  Comment " + strings.Repeat("x", 100_000) + "\n\nHost *\n  IdentityAgent /b.sock\n"
+	config, err := parseSSHConfig(strings.NewReader(content), "config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := config.IdentityAgent("a"); got != "/b.sock" {
+		t.Errorf("IdentityAgent(%q) = %q, want %q", "a", got, "/b.sock")
+	}
+}

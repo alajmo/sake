@@ -64,10 +64,7 @@ func parseSSHConfig(r io.Reader, path string) (*SSHConfig, error) {
 		config.Hosts[e.Name] = *e
 	}
 
-	config.agents, err = scanAgents(content, nil, 0)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
+	config.agents = scanAgents(content, nil, 0)
 
 	return config, nil
 }

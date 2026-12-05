@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bufio"
 	"bytes"
 	"fmt"
 	"os"
@@ -29,8 +28,10 @@ const maxIncludeDepth = 16
 // scanAgents reads the sections of an ssh config that set IdentityAgent, in
 // the file's order, as ssh reads them. It's apart from the rest of the
 // parsing, as ssh takes the first value it finds, where sake's merge of the
-// sections lets a host's own section win.
-func scanAgents(content []byte, conditions [][]string, depth int) ([]agentSection, error) {
+// sections lets a host's own section win. An Include it can't read is
+// skipped, so the agent never fails the parse, and at worst a server uses
+// SSH_AUTH_SOCK.
+func scanAgents(content []byte, conditions [][]string, depth int) []agentSection {
 	var sections []agentSection
 	current := agentSection{conditions: conditions}
 	flush := func() {
@@ -39,9 +40,8 @@ func scanAgents(content []byte, conditions [][]string, depth int) ([]agentSectio
 		}
 	}
 
-	scanner := bufio.NewScanner(bytes.NewReader(content))
-	for scanner.Scan() {
-		key, args := splitConfigLine(scanner.Text())
+	for _, line := range bytes.Split(content, []byte("\n")) {
+		key, args := splitConfigLine(string(line))
 		switch key {
 		case "host":
 			flush()
@@ -57,40 +57,30 @@ func scanAgents(content []byte, conditions [][]string, depth int) ([]agentSectio
 				}
 			}
 		case "include":
-			if depth >= maxIncludeDepth {
-				return nil, fmt.Errorf("ssh config: Include nested too deep")
+			if depth >= maxIncludeDepth || current.match {
+				continue
 			}
 			// The included sections only apply where this section does
 			flush()
 			for _, pattern := range configFields(args) {
 				paths, err := includePaths(pattern)
 				if err != nil {
-					return nil, err
+					continue
 				}
 				for _, path := range paths {
 					included, err := os.ReadFile(path)
 					if err != nil {
-						return nil, fmt.Errorf("failed to open config: %w", err)
-					}
-					inner, err := scanAgents(included, current.conditions, depth+1)
-					if err != nil {
-						return nil, err
-					}
-					if current.match {
 						continue
 					}
-					sections = append(sections, inner...)
+					sections = append(sections, scanAgents(included, current.conditions, depth+1)...)
 				}
 			}
 			// The lines after the Include belong to this section again
 			current = agentSection{conditions: current.conditions, match: current.match}
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
-	}
 	flush()
-	return sections, nil
+	return sections
 }
 
 func appendCondition(conditions [][]string, patterns []string) [][]string {
