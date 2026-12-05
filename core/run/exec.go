@@ -786,8 +786,9 @@ func (run *Run) ParseTask(
 	runFlags *core.RunFlags,
 	setRunFlags *core.SetRunFlags,
 ) error {
-	// Update theme property if user flag is provided
-	if runFlags.Theme != "" {
+	// The flag replaces the task's own theme only when it's given, as it
+	// defaults to the default theme
+	if setRunFlags.Theme {
 		theme, err := run.Config.GetTheme(runFlags.Theme)
 		if err != nil {
 			return err

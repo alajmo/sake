@@ -87,3 +87,17 @@ func TestParseTaskTTYFlag(t *testing.T) {
 		t.Fatal("a command's own tty was dropped without --tty")
 	}
 }
+
+// --theme replaces the task's own theme only when it's given, though the
+// flag defaults to "default"
+func TestParseTaskThemeFlag(t *testing.T) {
+	own := dao.Theme{Name: "own"}
+	config := dao.Config{Themes: []dao.Theme{{Name: "default"}, {Name: "other"}}}
+	task := dao.Task{Theme: own, Tasks: []dao.TaskCmd{{Cmd: "a"}}}
+
+	parsed := parseTask(t, task, config, core.RunFlags{Theme: "default"}, core.SetRunFlags{})
+	test.CheckEqS(t, parsed.Theme.Name, "own")
+
+	parsed = parseTask(t, task, config, core.RunFlags{Theme: "other"}, core.SetRunFlags{Theme: true})
+	test.CheckEqS(t, parsed.Theme.Name, "other")
+}

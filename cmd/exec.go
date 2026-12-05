@@ -58,6 +58,7 @@ before the command gets executed in each directory.`,
 			setRunFlags.Confirm = cmd.Flags().Changed("confirm")
 			setRunFlags.Step = cmd.Flags().Changed("step")
 			setRunFlags.TTY = cmd.Flags().Changed("tty")
+			setRunFlags.Theme = cmd.Flags().Changed("theme")
 			setRunFlags.Tags = cmd.Flags().Changed("tags")
 			setRunFlags.Verbose = cmd.Flags().Changed("verbose")
 			setRunFlags.MaxFailPercentage = cmd.Flags().Changed("max-fail-percentage")
@@ -290,7 +291,10 @@ func execTask(
 		tt, err := config.GetTarget("default")
 		core.CheckIfError(err)
 
-		task := dao.Task{Spec: *spec, Target: *tt, Tasks: []dao.TaskCmd{cmd}, ID: "output", Name: "output"}
+		theme, err := config.GetTheme(runFlags.Theme)
+		core.CheckIfError(err)
+
+		task := dao.Task{Spec: *spec, Target: *tt, Theme: *theme, Tasks: []dao.TaskCmd{cmd}, ID: "output", Name: "output"}
 		taskErrors := make([]dao.ResourceErrors[dao.Task], 1)
 
 		var configErr = ""

@@ -79,6 +79,7 @@ func runCmd(config *dao.Config, configErr *error) *cobra.Command {
 			setRunFlags.Confirm = cmd.Flags().Changed("confirm")
 			setRunFlags.Step = cmd.Flags().Changed("step")
 			setRunFlags.TTY = cmd.Flags().Changed("tty")
+			setRunFlags.Theme = cmd.Flags().Changed("theme")
 			setRunFlags.Tags = cmd.Flags().Changed("tags")
 			setRunFlags.Verbose = cmd.Flags().Changed("verbose")
 			setRunFlags.MaxFailPercentage = cmd.Flags().Changed("max-fail-percentage")
