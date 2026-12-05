@@ -24,8 +24,10 @@ func stopProcessGroup(cmd *exec.Cmd, reaped <-chan struct{}) (wait func()) {
 	return func() {}
 }
 
+// SSHToServer fails on Windows, which can't replace the current process with
+// ssh, so `sake ssh` and `attach: true` don't report a session that never ran
 func SSHToServer(server dao.Server, disableVerifyHost bool, knownHostFile string) error {
-	return nil
+	return errors.New("ssh to a server is not supported on Windows")
 }
 
 // ExecTTY fails on Windows, which can't replace the current process

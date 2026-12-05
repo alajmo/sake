@@ -21,6 +21,7 @@
 - The commands of a task referenced from an imported config now default to that config's folder, instead of the folder of the config whose task references it
 - Commands get an empty stdin, so a command that reads it (`read`, `cat`, a `[Y/n]` prompt) gets end-of-file instead of waiting forever
 - `tty: true` tasks fail on Windows, which doesn't support them, instead of doing nothing and reporting ok
+- `sake ssh` and `attach: true` fail on Windows, which doesn't support them, instead of doing nothing and reporting ok
 - `default_timeout` now also limits the SSH handshake, authentication included, so a server that never answers is unreachable instead of hanging `sake run`. Authentication that waits for you, like an ssh-agent confirmation or a hardware key touch, has to finish within it too, or the connection fails once it's done; checking an unknown host key doesn't count
 
 ### Fixes
