@@ -10,6 +10,7 @@
 - Fix a relative `Include` in the ssh config, like `Include config.d/work`, failing the parse, as it was opened from the current directory: it's read from `~/.ssh`, or `/etc/ssh` for a config there, as ssh does. An `Include` with a glob, like `Include config.d/*`, is now read instead of skipped, so the hosts it defines now get their `HostName`, `User`, `Port`, `IdentityFile` and `ProxyJump`. An `Include` that can't be read or parsed is skipped, and an `Include` loop ends
 - Fix an ssh-agent that never answers hanging the run: connecting to it and listing its keys take at most `default_timeout`
 - Fix "too many authentication failures" when the ssh-agent holds many keys: a server's `identity_file` key is offered first, as ssh does
+- A bastion uses the ssh-agent of its own host in the ssh config, as ssh does for a `ProxyJump`, with the server's `identity_file` and `password`
 - An ssh-agent that can't be reached no longer fails the whole run: a server still connects with its `identity_file` or `password`, as with ssh, and one with neither is unreachable with the agent's error. The agent is only opened when a remote server uses it
 
 ## 0.16.0

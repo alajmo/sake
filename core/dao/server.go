@@ -52,6 +52,9 @@ type Bastion struct {
 	Host string
 	User string
 	Port uint16
+	// The IdentityAgent of the bastion's own host in the user's ssh config,
+	// "" if not set
+	IdentityAgent string
 }
 
 func (b Bastion) GetPrint() string {

@@ -312,6 +312,7 @@ func (run *Run) RunTask(
 type Signers struct {
 	agents     map[string][]ssh.Signer   // server name -> the keys of its ssh-agent
 	agentKeys  map[string]ssh.Signer     // server name -> its agent's key for its identity file
+	bastions   map[string][][]ssh.Signer // server name -> the keys of each bastion's ssh-agent
 	identities map[string]ssh.Signer     // identityFile -> signer
 	passwords  map[string]ssh.AuthMethod // password -> signer
 }
@@ -351,6 +352,7 @@ func (run *Run) SetClients(
 		strategy string,
 		numTasks int,
 		authMethod []ssh.AuthMethod,
+		bastionAuth [][]ssh.AuthMethod,
 		server dao.Server,
 		wg *sync.WaitGroup,
 		mu *sync.Mutex,
@@ -409,13 +411,13 @@ func (run *Run) SetClients(
 		}
 
 		dial := run.Canceler.dialSSH()
-		for _, bastionServer := range server.Bastions {
+		for i, bastionServer := range server.Bastions {
 			bastion := &SSHClient{
 				Name:       "Bastion",
 				Host:       bastionServer.Host,
 				User:       bastionServer.User,
 				Port:       bastionServer.Port,
-				AuthMethod: authMethod,
+				AuthMethod: bastionAuth[i],
 				NoPrompt:   run.NoPrompt,
 			}
 			if err := bastion.Connect(dial, run.Config.DisableVerifyHost, run.Config.KnownHostsFile, run.Config.DefaultTimeout, mu); err != nil {
@@ -461,6 +463,7 @@ func (run *Run) SetClients(
 	signers := Signers{
 		agents:     make(map[string][]ssh.Signer),
 		agentKeys:  make(map[string]ssh.Signer),
+		bastions:   make(map[string][][]ssh.Signer),
 		identities: make(map[string]ssh.Signer),
 		passwords:  make(map[string]ssh.AuthMethod),
 	}
@@ -482,23 +485,38 @@ func (run *Run) SetClients(
 			closeAgent()
 		}
 	}()
+	openAgent := func(target dao.Server) ([]ssh.Signer, error) {
+		sock, err := agentSocket(target)
+		if err != nil || sock == "" {
+			return nil, err
+		}
+		if _, opened := agentKeys[sock]; !opened && agentErrs[sock] == nil {
+			keys, closeAgent, dialErr := getAgentSigners(sock, time.Duration(run.Config.DefaultTimeout)*time.Second)
+			if dialErr != nil {
+				agentErrs[sock] = fmt.Errorf("ssh-agent: %w", dialErr)
+			} else {
+				closeAgents = append(closeAgents, closeAgent)
+				agentKeys[sock] = keys
+			}
+		}
+		return agentKeys[sock], agentErrs[sock]
+	}
 	for _, server := range run.Servers {
 		if server.Local {
 			continue
 		}
-		sock, err := agentSocket(server)
-		if err == nil && sock != "" {
-			if _, opened := agentKeys[sock]; !opened && agentErrs[sock] == nil {
-				keys, closeAgent, dialErr := getAgentSigners(sock, time.Duration(run.Config.DefaultTimeout)*time.Second)
-				if dialErr != nil {
-					agentErrs[sock] = fmt.Errorf("ssh-agent: %w", dialErr)
-				} else {
-					closeAgents = append(closeAgents, closeAgent)
-					agentKeys[sock] = keys
-				}
+		var err error
+		signers.agents[server.Name], err = openAgent(server)
+
+		// A bastion uses the agent of its own host in the ssh config, as
+		// with ssh, and it can't connect without it if the server has no
+		// identity file or password, which the bastions also use
+		for _, bastion := range server.Bastions {
+			keys, bastionErr := openAgent(dao.Server{Host: bastion.Host, User: bastion.User, Port: bastion.Port, IdentityAgent: bastion.IdentityAgent})
+			signers.bastions[server.Name] = append(signers.bastions[server.Name], keys)
+			if bastionErr != nil && err == nil {
+				err = fmt.Errorf("bastion %s: %w", net.JoinHostPort(bastion.Host, fmt.Sprint(bastion.Port)), bastionErr)
 			}
-			signers.agents[server.Name] = agentKeys[sock]
-			err = agentErrs[sock]
 		}
 
 		if err != nil {
@@ -563,8 +581,12 @@ func (run *Run) SetClients(
 		go createLocalClient(task.Spec.Strategy, len(task.Tasks), server, &wg)
 		if !server.Local && !skipRemote[server.Name] {
 			wg.Add(1)
-			authMethods := getAuthMethod(server, &signers)
-			go createRemoteClient(task.Spec.Strategy, len(task.Tasks), authMethods, server, &wg, &mu)
+			authMethods := getAuthMethod(server, &signers, signers.agents[server.Name])
+			var bastionAuth [][]ssh.AuthMethod
+			for _, keys := range signers.bastions[server.Name] {
+				bastionAuth = append(bastionAuth, getAuthMethod(server, &signers, keys))
+			}
+			go createRemoteClient(task.Spec.Strategy, len(task.Tasks), authMethods, bastionAuth, server, &wg, &mu)
 		}
 	}
 	wg.Wait()
@@ -655,6 +677,9 @@ func ParseServers(
 	var errConnects []ErrConnect
 	for i := range *servers {
 		serv := cfg[(*servers)[i].Host]
+		// The bastions are resolved in place below, and the slice may be
+		// shared, like with the config across the tasks of a run
+		(*servers)[i].Bastions = slices.Clone((*servers)[i].Bastions)
 		// Looked up by the host as written, before HostName replaces it, as
 		// ssh matches Host sections, and by the HostName and user, which
 		// Match host and Match user match
@@ -702,6 +727,8 @@ func ParseServers(
 					Host: bastionHost,
 					User: bastionUser,
 					Port: bastionPort,
+					// The bastion's own agent, as with ssh
+					IdentityAgent: sshConfig.IdentityAgentFor(core.SSHTarget{Host: proxyJump, HostName: hostName, User: bastionUser}),
 				}
 
 				(*servers)[i].Bastions = append((*servers)[i].Bastions, bastion)
@@ -723,9 +750,10 @@ func ParseServers(
 					}
 
 					bastion := dao.Bastion{
-						Host: host,
-						User: user,
-						Port: port,
+						Host:          host,
+						User:          user,
+						Port:          port,
+						IdentityAgent: sshConfig.IdentityAgentFor(core.SSHTarget{Host: host, HostName: cfg[host].HostName, User: cmp.Or(cfg[host].User, user)}),
 					}
 					(*servers)[i].Bastions = append((*servers)[i].Bastions, bastion)
 				}
@@ -733,6 +761,12 @@ func ParseServers(
 		} else {
 			// 3. bastion alias
 			for j, bastion := range (*servers)[i].Bastions {
+				// The bastion's own agent, as with ssh, by its host as written
+				(*servers)[i].Bastions[j].IdentityAgent = sshConfig.IdentityAgentFor(core.SSHTarget{
+					Host:     bastion.Host,
+					HostName: cfg[bastion.Host].HostName,
+					User:     cmp.Or(cfg[bastion.Host].User, bastion.User),
+				})
 				if bastionHost := cfg[bastion.Host].HostName; bastionHost != "" {
 					bastionPort := (*servers)[i].Port
 					bastionUser := (*servers)[i].User
@@ -1167,7 +1201,7 @@ func populateSigners(ctx context.Context, server dao.Server, signers *Signers, n
 // its agent's other keys. A server ends the login after MaxAuthTries keys (6
 // by default), so with many keys in the agent the right one could come too
 // late.
-func serverKeys(server dao.Server, signers *Signers) []ssh.Signer {
+func serverKeys(server dao.Server, signers *Signers, agent []ssh.Signer) []ssh.Signer {
 	var keys []ssh.Signer
 	identityKey, found := signers.agentKeys[server.Name]
 	if !found && server.IdentityFile != nil {
@@ -1176,7 +1210,7 @@ func serverKeys(server dao.Server, signers *Signers) []ssh.Signer {
 	if found {
 		keys = append(keys, identityKey)
 	}
-	for _, key := range signers.agents[server.Name] {
+	for _, key := range agent {
 		if !found || !bytes.Equal(key.PublicKey().Marshal(), identityKey.PublicKey().Marshal()) {
 			keys = append(keys, key)
 		}
@@ -1184,9 +1218,11 @@ func serverKeys(server dao.Server, signers *Signers) []ssh.Signer {
 	return keys
 }
 
-func getAuthMethod(server dao.Server, signers *Signers) []ssh.AuthMethod {
+// getAuthMethod returns how the server, or one of its bastions, with the keys
+// of its agent, authenticates
+func getAuthMethod(server dao.Server, signers *Signers, agent []ssh.Signer) []ssh.AuthMethod {
 	var authMethods []ssh.AuthMethod
-	publicKeys := serverKeys(server, signers)
+	publicKeys := serverKeys(server, signers, agent)
 
 	if len(publicKeys) > 0 {
 		authMethods = append(authMethods, ssh.PublicKeys(publicKeys...))

@@ -1208,3 +1208,76 @@ func TestParseServersMatchesHostNameAndUser(t *testing.T) {
 		}
 	}
 }
+
+// A bastion uses its own agent, not the server's: here the server has
+// IdentityAgent none and the bastion only takes a key in the agent at
+// SSH_AUTH_SOCK, which ssh uses for the bastion. A bastion that sets its own
+// IdentityAgent gets that agent.
+func TestBastionUsesItsOwnAgent(t *testing.T) {
+	identity, serverPub, _ := writeKey(t, "")
+	_, bastionPub, bastionPriv := writeKey(t, "")
+	startAgent(t, bastionPriv)
+	sock := os.Getenv("SSH_AUTH_SOCK")
+	bastionPort := startSSHServer(t, bastionPub)
+	serverPort := startSSHServer(t, serverPub)
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+
+	tests := []struct {
+		name         string
+		authSock     string
+		bastionAgent string
+		serverAgent  string
+	}{
+		{"SSH_AUTH_SOCK for the bastion", sock, "", "none"},
+		{"the bastion's IdentityAgent", filepath.Join(t.TempDir(), "dead.sock"), sock, "none"},
+	}
+	for _, tt := range tests {
+		t.Setenv("SSH_AUTH_SOCK", tt.authSock)
+		server := dao.Server{
+			Name: "behind", Host: "127.0.0.1", Port: serverPort, User: "test",
+			IdentityFile: &identity, IdentityAgent: tt.serverAgent,
+			Bastions: []dao.Bastion{{Host: "127.0.0.1", Port: bastionPort, User: "test", IdentityAgent: tt.bastionAgent}},
+		}
+		runner := &Run{Servers: []dao.Server{server}, Task: task, Config: dao.Config{DefaultTimeout: 5, DisableVerifyHost: true}, NoPrompt: true, Canceler: NewCanceler()}
+		unreachable, err := runner.SetClients(task, &core.RunFlags{}, 2, make(chan Client, 2), make(chan ErrConnect, 2))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := runner.RemoteClients["behind"]; !ok {
+			t.Errorf("%s: the server isn't reachable through its bastion: %+v", tt.name, unreachable)
+		}
+		runner.CleanupClients()
+	}
+}
+
+// ParseServers gives a bastion the IdentityAgent of its own host as written,
+// and doesn't change a bastion slice that servers share, like the config's
+// across the tasks of a run, so the next one still finds the alias
+func TestParseServersBastionAgent(t *testing.T) {
+	sshConfig := filepath.Join(t.TempDir(), "config")
+	content := "Host jump\n  HostName 10.0.0.9\n  IdentityAgent /jump.sock\n\nHost behind\n  ProxyJump jump\n\nHost *\n  IdentityAgent /b.sock\n"
+	if err := os.WriteFile(sshConfig, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	shared := []dao.Bastion{{Host: "jump", User: "test", Port: 22}}
+	servers := []dao.Server{
+		{Name: "a", Host: "10.0.0.1", Port: 22, User: "test", Bastions: shared},
+		{Name: "b", Host: "10.0.0.2", Port: 22, User: "test", Bastions: shared},
+		{Name: "behind", Host: "behind", Port: 22, User: "test"},
+	}
+	if _, err := ParseServers(&sshConfig, &servers, &core.RunFlags{}, "inventory"); err != nil {
+		t.Fatal(err)
+	}
+	for _, server := range servers {
+		if len(server.Bastions) != 1 {
+			t.Fatalf("%s has bastions %+v, want one", server.Name, server.Bastions)
+		}
+		if b := server.Bastions[0]; b.Host != "10.0.0.9" || b.IdentityAgent != "/jump.sock" {
+			t.Errorf("%s has bastion %+v, want host 10.0.0.9 with IdentityAgent /jump.sock", server.Name, b)
+		}
+	}
+	if shared[0].Host != "jump" {
+		t.Errorf("the shared bastion is changed to %+v", shared[0])
+	}
+}
