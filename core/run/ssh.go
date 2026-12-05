@@ -220,11 +220,62 @@ func (c *SSHClient) DialThrough(net, addr string, config *ssh.ClientConfig) (*ss
 	if err != nil {
 		return nil, err
 	}
-	client, chans, reqs, err := ssh.NewClientConn(conn, addr, config)
+	return newClientConn(conn, addr, config)
+}
+
+// dialSSH connects to addr like ssh.Dial, with config.Timeout also limiting
+// the SSH handshake
+func dialSSH(network, addr string, config *ssh.ClientConfig) (*ssh.Client, error) {
+	conn, err := net.DialTimeout(network, addr, config.Timeout)
 	if err != nil {
 		return nil, err
 	}
-	return ssh.NewClient(client, chans, reqs), nil
+	return newClientConn(conn, addr, config)
+}
+
+// newClientConn sets up an SSH connection over conn. config.Timeout, which
+// ssh.Dial only uses to connect, also limits the handshake, so a server that
+// accepts the connection and never answers is unreachable instead of hanging
+// the run. The time spent checking the host key doesn't count, as that can
+// ask the user. conn is closed if it fails.
+func newClientConn(conn net.Conn, addr string, config *ssh.ClientConfig) (*ssh.Client, error) {
+	if config.Timeout <= 0 {
+		sshConn, chans, reqs, err := ssh.NewClientConn(conn, addr, config)
+		if err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		return ssh.NewClient(sshConn, chans, reqs), nil
+	}
+
+	// A connection through a bastion has no deadlines, so close it instead
+	timer := time.AfterFunc(config.Timeout, func() { _ = conn.Close() })
+	timedOut := fmt.Errorf("ssh: handshake with %s timed out after %s", addr, config.Timeout)
+
+	cfg := *config
+	if config.HostKeyCallback != nil {
+		cfg.HostKeyCallback = func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+			if !timer.Stop() {
+				return timedOut
+			}
+			defer timer.Reset(config.Timeout)
+			return config.HostKeyCallback(hostname, remote, key)
+		}
+	}
+
+	sshConn, chans, reqs, err := ssh.NewClientConn(conn, addr, &cfg)
+	if !timer.Stop() {
+		// The timer closed conn
+		if err == nil {
+			_ = sshConn.Close()
+		}
+		return nil, timedOut
+	}
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return ssh.NewClient(sshConn, chans, reqs), nil
 }
 
 func (c *SSHClient) Prefix() (string, string, string, uint16) {

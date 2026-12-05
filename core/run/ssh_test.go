@@ -651,3 +651,67 @@ func TestSetClientsClosesAgentConnection(t *testing.T) {
 		}
 	}
 }
+
+// A server that accepts the connection and never answers is unreachable once
+// default_timeout passes, also through a bastion, instead of hanging the run
+func TestHandshakeTimesOut(t *testing.T) {
+	identity, pub, priv := writeKey(t, "secret")
+	startAgent(t, priv)
+	silent := startSilentServer(t)
+	bastion := dao.Bastion{Host: "127.0.0.1", Port: startSSHServer(t, pub), User: "test"}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+
+	tests := []struct {
+		name     string
+		bastions []dao.Bastion
+		canceler *Canceler
+	}{
+		{"direct", nil, nil},
+		{"direct, cancelable", nil, NewCanceler()},
+		{"through a bastion", []dao.Bastion{bastion}, NewCanceler()},
+	}
+	for _, tt := range tests {
+		server := dao.Server{Name: "silent", Host: "127.0.0.1", Port: silent, User: "test", IdentityFile: &identity, Bastions: tt.bastions}
+		runner := &Run{Servers: []dao.Server{server}, Task: task, Config: dao.Config{DefaultTimeout: 1, DisableVerifyHost: true}, NoPrompt: true, Canceler: tt.canceler}
+
+		done := make(chan []ErrConnect, 1)
+		go func() {
+			unreachable, _ := runner.SetClients(task, &core.RunFlags{}, 2, make(chan Client, 2), make(chan ErrConnect, 2))
+			done <- unreachable
+		}()
+		select {
+		case unreachable := <-done:
+			if len(unreachable) != 1 || !strings.Contains(unreachable[0].Reason, "timed out") {
+				t.Errorf("%s: unreachable servers are %+v, want silent, timed out", tt.name, unreachable)
+			}
+			runner.CleanupClients()
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: connecting to a server that never answers doesn't time out", tt.name)
+		}
+	}
+}
+
+// Checking the host key, which can ask the user, doesn't count toward the
+// handshake's timeout
+func TestHandshakeTimeoutSkipsHostKeyCheck(t *testing.T) {
+	_, pub, priv := writeKey(t, "")
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := startSSHServer(t, pub)
+	config := &ssh.ClientConfig{
+		User:    "test",
+		Auth:    []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		Timeout: 300 * time.Millisecond,
+		HostKeyCallback: func(string, net.Addr, ssh.PublicKey) error {
+			time.Sleep(time.Second) // the user thinks it over
+			return nil
+		},
+	}
+	client, err := dialSSH("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))), config)
+	if err != nil {
+		t.Fatalf("connecting with a slow host key check gives %v", err)
+	}
+	_ = client.Close()
+}
