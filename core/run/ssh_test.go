@@ -1335,7 +1335,7 @@ Host jump2
   HostName 10.0.0.2
   User j2
 Host behind
-  ProxyJump jump1,admin@jump2:2202,10.0.0.3
+  ProxyJump jump1,admin@jump2:2202,10.0.0.3,ssh://jump1
 Host direct
   ProxyJump none
 Host broken
@@ -1360,6 +1360,7 @@ Host *
 		{Host: "10.0.0.1", User: "j1", Port: 2201},
 		{Host: "10.0.0.2", User: "admin", Port: 2202},
 		{Host: "10.0.0.3", User: "test", Port: 22},
+		{Host: "10.0.0.1", User: "j1", Port: 2201},
 	}
 	got := servers[0].Bastions
 	if len(got) != len(want) {
@@ -1382,6 +1383,21 @@ Host *
 	}
 	if len(errConnects) != 1 || errConnects[0].Name != "broken" {
 		t.Errorf("unreachable servers are %+v, want broken, with a hop it can't read", errConnects)
+	}
+
+	// A bastion set in sake keeps the user and port it sets when its
+	// section has none, and gets them from its section otherwise
+	servers = []dao.Server{{Name: "sake", Host: "10.0.0.7", Port: 22, User: "test", Bastions: []dao.Bastion{
+		{Host: "jump2", User: "buser", Port: 2200},
+		{Host: "jump1", User: "buser", Port: 2200},
+	}}}
+	if _, err := ParseServers(&sshConfig, &servers, &core.RunFlags{}, "inventory"); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []dao.Bastion{{Host: "10.0.0.2", User: "j2", Port: 2200}, {Host: "10.0.0.1", User: "j1", Port: 2201}} {
+		if got := servers[0].Bastions[i]; got.Host != want.Host || got.User != want.User || got.Port != want.Port {
+			t.Errorf("sake's bastion %d is %s@%s:%d, want %s@%s:%d", i, got.User, got.Host, got.Port, want.User, want.Host, want.Port)
+		}
 	}
 }
 

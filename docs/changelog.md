@@ -13,6 +13,7 @@
 - The settings of a `Match` block in the ssh config no longer join the `Host` section before it. `Match all` applies to every host, and other `Match` blocks are skipped, as sake doesn't evaluate their criteria for these settings
 - `Host` patterns in the ssh config are matched as ssh matches them, so more hosts can get a section's settings: `?` is one character (`Host web?` gives `web1` its settings, where `web?` was a host of its own), a negated pattern excludes a host (`Host *.lab !bad.lab` no longer applies to `bad.lab`), and case is ignored, also for a server's own section. Patterns like `[ab]` and `{a,b}`, which ssh doesn't have, no longer match
 - A bastion no longer uses the server's ssh-agent, but its own: `SSH_AUTH_SOCK`, or its host's `IdentityAgent`
+- A bastion's own `IdentityFile` in the ssh config is now read, so sake can ask for its passphrase. A bastion set in sake keeps its own user and port when its ssh config section has none, so `--user` no longer reaches it, as `ssh -l` doesn't reach a jump host
 - An ssh-agent has `default_timeout` to connect and list its keys, where sake waited before. An agent that waits for the user first, like a locked agent app, can now time out: that server then connects without it
 
 ### Fixes
@@ -23,7 +24,7 @@
 - Fix `Key=value` and `Key = value` lines in the ssh config, which gave the value `= value`, like the user `= root`
 - Fix quoted values in the ssh config keeping their quotes, like `IdentityFile "~/.ssh/my key"`, and a trailing comment joining a value, like `User root # admin`
 - Fix a relative `Include` in the ssh config, like `Include config.d/work`, failing the parse, as it was opened from the current directory: it's read from `~/.ssh`, or `/etc/ssh` for a config there, as ssh does. An `Include` that can't be read or parsed is skipped, and an `Include` loop ends
-- Fix a host name with a port without a dot, like `jump:2222` in `ProxyJump` or `bastion`, which was read as the host `jump:2222`
+- Fix a host name with a port without a dot, like `jump:2222` in `ProxyJump` or `bastion`, which was read as the host `jump:2222`, and an `ssh://` host, which was an error
 - Fix an ssh-agent that never answers hanging the run: connecting to it and listing its keys take at most `default_timeout`
 - Fix "too many authentication failures" when the ssh-agent holds many keys: a server's `identity_file` key is offered first, as ssh does
 - An ssh-agent that can't be reached no longer fails the whole run: a server still connects with its `identity_file` or `password`, as with ssh, and one with neither is unreachable with the agent's error. The agent is only opened when a remote server uses it

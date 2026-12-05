@@ -689,7 +689,7 @@ func fileExists(path string) bool {
 // hopSets reports whether a ProxyJump hop, [user@]host[:port], sets its user
 // and its port, which then win over the alias's section, as in ssh
 func hopSets(hop string) (user bool, port bool) {
-	host := hop
+	host := strings.TrimPrefix(hop, "ssh://")
 	if at := strings.LastIndex(host, "@"); at != -1 {
 		user = true
 		host = host[at+1:]
