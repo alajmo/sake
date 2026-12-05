@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -961,7 +962,9 @@ func CreateInventoryServers(inputHost string, i int, server Server, userArgs []s
 		return server, err
 	}
 
-	serverEnvs := append(server.Envs, []string{
+	// Copy the parent's envs, as appending to them can write into the backing
+	// array that every host of the inventory shares
+	serverEnvs := append(slices.Clone(server.Envs), []string{
 		fmt.Sprintf("S_HOST=%s", host),
 		fmt.Sprintf("S_USER=%s", user),
 		fmt.Sprintf("S_PORT=%d", port),

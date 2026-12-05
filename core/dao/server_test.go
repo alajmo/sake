@@ -1,6 +1,7 @@
 package dao
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/alajmo/sake/core/test"
@@ -216,4 +217,33 @@ func TestTargetRange(t *testing.T) {
 	test.WantErr(t, err)
 	_, err = c.FilterServers(false, []string{"s4[-1]"}, []string{}, "", false)
 	test.WantErr(t, err)
+}
+
+// Each inventory host gets its own S_HOST, also when the parent's envs have
+// spare capacity
+func TestCreateInventoryServers(t *testing.T) {
+	envs := make([]string, 1, 8)
+	envs[0] = "S_NAME=inv"
+	parent := Server{
+		Name:     "inv",
+		User:     "test",
+		Port:     22,
+		Envs:     envs,
+		Bastions: []Bastion{{Host: "bastion", User: "test", Port: 22}},
+	}
+
+	var servers []Server
+	for i, host := range []string{"10.0.0.1", "10.0.0.2"} {
+		server, err := CreateInventoryServers(host, i, parent, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		servers = append(servers, server)
+	}
+
+	for i, want := range []string{"S_HOST=10.0.0.1", "S_HOST=10.0.0.2"} {
+		if !slices.Contains(servers[i].Envs, want) {
+			t.Errorf("host %d has envs %v, want %s", i, servers[i].Envs, want)
+		}
+	}
 }
