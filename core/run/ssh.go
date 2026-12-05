@@ -44,6 +44,9 @@ type SSHClient struct {
 	connString string
 	connOpened bool
 
+	// The bastions the connection goes through, closed with it
+	bastions []*SSHClient
+
 	Sessions []SSHSession
 }
 
@@ -194,6 +197,9 @@ func (c *SSHClient) Close(i int) error {
 	}
 
 	err := c.conn.Close()
+	for j := len(c.bastions) - 1; j >= 0; j-- {
+		_ = c.bastions[j].conn.Close()
+	}
 	c.connOpened = false
 	c.Sessions[i].running = false
 

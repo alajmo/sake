@@ -95,6 +95,15 @@ func startAgent(t *testing.T, keys ...ed25519.PrivateKey) {
 // does, and has no sessions.
 func startSSHServer(t *testing.T, authorized ssh.PublicKey) uint16 {
 	t.Helper()
+	port, _ := startCountingSSHServer(t, authorized)
+	return port
+}
+
+// startCountingSSHServer is startSSHServer that also returns the number of SSH
+// connections open on it
+func startCountingSSHServer(t *testing.T, authorized ssh.PublicKey) (uint16, func() int64) {
+	t.Helper()
+	var open atomic.Int64
 	_, hostKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -125,11 +134,13 @@ func startSSHServer(t *testing.T, authorized ssh.PublicKey) uint16 {
 				return
 			}
 			go func() {
-				_, chans, reqs, err := ssh.NewServerConn(conn, config)
+				sconn, chans, reqs, err := ssh.NewServerConn(conn, config)
 				if err != nil {
 					_ = conn.Close()
 					return
 				}
+				open.Add(1)
+				go func() { _ = sconn.Wait(); open.Add(-1) }()
 				go ssh.DiscardRequests(reqs)
 				for ch := range chans {
 					if ch.ChannelType() != "direct-tcpip" {
@@ -141,7 +152,7 @@ func startSSHServer(t *testing.T, authorized ssh.PublicKey) uint16 {
 			}()
 		}
 	}()
-	return uint16(listener.Addr().(*net.TCPAddr).Port)
+	return uint16(listener.Addr().(*net.TCPAddr).Port), open.Load
 }
 
 // forward connects a direct-tcpip channel to the address it asks for
@@ -532,5 +543,82 @@ func TestSetClientsSkipsLocalServerAuth(t *testing.T) {
 	}
 	if _, ok := runner.LocalClients["local"]; !ok {
 		t.Error("local server has no client")
+	}
+}
+
+// waitForConnections waits until open() is want, and fails if it isn't
+// within a few seconds
+func waitForConnections(t *testing.T, open func() int64, want int64, what string) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); open() != want; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: %d connections are open on the bastion, want %d", what, open(), want)
+		}
+	}
+}
+
+// The connections to a bastion are closed with the server's connection, and
+// when connecting to the server through it fails
+func TestBastionConnectionsAreClosed(t *testing.T) {
+	identity, pub, priv := writeKey(t, "secret")
+	startAgent(t, priv)
+	bastionPort, open := startCountingSSHServer(t, pub)
+	bastion := dao.Bastion{Host: "127.0.0.1", Port: bastionPort, User: "test"}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+
+	connect := func(server dao.Server) (*Run, []ErrConnect) {
+		t.Helper()
+		runner := &Run{Servers: []dao.Server{server}, Task: task, Config: dao.Config{DefaultTimeout: 5, DisableVerifyHost: true}, NoPrompt: true, Canceler: NewCanceler()}
+		unreachable, err := runner.SetClients(task, &core.RunFlags{}, 2, make(chan Client, 2), make(chan ErrConnect, 2))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return runner, unreachable
+	}
+
+	// Server reachable through the bastion (another test SSH server)
+	server := dao.Server{
+		Name: "behind", Host: "127.0.0.1", Port: startSSHServer(t, pub), User: "test",
+		IdentityFile: &identity, Bastions: []dao.Bastion{bastion},
+	}
+	runner, unreachable := connect(server)
+	if len(unreachable) > 0 {
+		t.Fatalf("unreachable servers are %+v", unreachable)
+	}
+	waitForConnections(t, open, 1, "connected")
+	runner.CleanupClients()
+	waitForConnections(t, open, 0, "after CleanupClients")
+
+	// Nothing listens on port 1 behind the bastion
+	server.Port = 1
+	_, unreachable = connect(server)
+	if len(unreachable) != 1 {
+		t.Fatalf("unreachable servers are %+v, want behind", unreachable)
+	}
+	waitForConnections(t, open, 0, "after failing to connect through it")
+}
+
+// A server whose bastion fails is listed under its own name, with the
+// bastion in the reason
+func TestFailingBastionNamesTheServer(t *testing.T) {
+	identity, _, priv := writeKey(t, "secret")
+	startAgent(t, priv)
+	server := dao.Server{
+		Name: "behind", Host: "10.0.0.9", Port: 2222, User: "deploy", IdentityFile: &identity,
+		Bastions: []dao.Bastion{{Host: "127.0.0.1", Port: 1, User: "test"}},
+	}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	runner := &Run{Servers: []dao.Server{server}, Task: task, Config: dao.Config{DefaultTimeout: 5, DisableVerifyHost: true}, NoPrompt: true, Canceler: NewCanceler()}
+
+	unreachable, err := runner.SetClients(task, &core.RunFlags{}, 2, make(chan Client, 2), make(chan ErrConnect, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unreachable) != 1 {
+		t.Fatalf("unreachable servers are %+v, want behind", unreachable)
+	}
+	u := unreachable[0]
+	if u.Name != "behind" || u.Host != "10.0.0.9" || u.User != "deploy" || u.Port != 2222 || !strings.HasPrefix(u.Reason, "bastion 127.0.0.1:1: ") {
+		t.Errorf("unreachable server is %+v, want behind (deploy@10.0.0.9:2222) with the bastion 127.0.0.1:1 in the reason", u)
 	}
 }
