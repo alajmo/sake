@@ -1,8 +1,12 @@
 package dao
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // commandOf returns the first command of the task with id
@@ -119,6 +123,53 @@ func TestNestedReferencePrecedence(t *testing.T) {
 			if !slices.Contains(cmd.Envs, env) {
 				t.Errorf("%s: env is %q, want it to have %s", tt.task, cmd.Envs, env)
 			}
+		}
+	}
+}
+
+// A command of a task from an imported config defaults to that config's
+// folder, also through a task in between
+func TestImportedTaskDefaultsToItsFolder(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(sub, "other.yaml"), `tasks:
+  pwd:
+    cmd: pwd
+  list:
+    tasks:
+      - cmd: pwd
+`)
+	root := filepath.Join(dir, "sake.yaml")
+	content := `import:
+  - sub/other.yaml
+tasks:
+  ref:
+    tasks:
+      - task: pwd
+  ref-list:
+    tasks:
+      - task: list
+  own:
+    tasks:
+      - cmd: pwd
+`
+	writeFile(t, root, content)
+
+	c := ConfigYAML{Path: root, Dir: dir}
+	if err := yaml.Unmarshal([]byte(content), &c); err != nil {
+		t.Fatal(err)
+	}
+	config, err := c.parseConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for task, want := range map[string]string{"ref": sub, "ref-list": sub, "own": dir} {
+		if got := commandOf(t, config, task).RootDir; got != want {
+			t.Errorf("%s: the command defaults to %q, want %q", task, got, want)
 		}
 	}
 }

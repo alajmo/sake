@@ -83,12 +83,18 @@ func dfsTask(task *Task, tn *TaskNode, tm map[string]*TaskNode, cycles *[]TaskLi
 			remoteDir := SelectFirstNonEmpty(ref.RemoteDir, task.RemoteDir, ref.inherited.RemoteDir)
 			shell := SelectFirstNonEmpty(ref.Shell, task.Shell, ref.inherited.Shell)
 
+			// A command defaults to the folder of the config file that has it
+			context := task.context
+			if ref.context != "" {
+				context = ref.context
+			}
+
 			childTask := TaskCmd{
 				ID:           tn.TaskRefs[i].Task,
 				Name:         tn.TaskRefs[i].Name,
 				Desc:         tn.TaskRefs[i].Desc,
 				Register:     tn.TaskRefs[i].Register,
-				RootDir:      filepath.Dir(task.context),
+				RootDir:      filepath.Dir(context),
 				LocalDir:     localDir,
 				RemoteDir:    remoteDir,
 				Shell:        shell,
@@ -160,10 +166,12 @@ func dfsTask(task *Task, tn *TaskNode, tm map[string]*TaskNode, cycles *[]TaskLi
 
 				// TODO: Should task.Register be set here?
 				t := TaskCmd{
-					ID:           childTask.ID,
-					Name:         name,
-					Desc:         desc,
-					RootDir:      filepath.Dir(task.context),
+					ID:   childTask.ID,
+					Name: name,
+					Desc: desc,
+					// The command defaults to the folder of the config file that
+					// defines it
+					RootDir:      filepath.Dir(childTask.context),
 					LocalDir:     localDir,
 					RemoteDir:    remoteDir,
 					Shell:        shell,
@@ -211,6 +219,7 @@ func dfsTask(task *Task, tn *TaskNode, tm map[string]*TaskNode, cycles *[]TaskLi
 					k.RemoteDir = ref.RemoteDir
 					k.Shell = ref.Shell
 					k.Envs = ref.Envs
+					k.context = childTask.context
 
 					// TODO: May need to add IgnoreErrors here
 					tnn.TaskRefs = append(tnn.TaskRefs, k)

@@ -54,6 +54,9 @@ type TaskRef struct {
 	// values of the referenced tasks in between, which come after the root
 	// task's own values
 	inherited refValues
+	// The config file of the task whose list has the entry, when it's a
+	// referenced task and not the root task
+	context string
 }
 
 // refValues are the values a task reference passes down to the commands of
