@@ -1295,4 +1295,26 @@ func TestParseServersIgnoresHostCase(t *testing.T) {
 	if servers[0].Host != "10.0.0.5" || servers[0].User != "deploy" {
 		t.Errorf("server is %s@%s, want deploy@10.0.0.5", servers[0].User, servers[0].Host)
 	}
+
+	// A section without a HostName keeps the host as written, as known_hosts
+	// may have it so
+	if err := os.WriteFile(sshConfig, []byte("Host MyHost\n  User deploy\n\nHost Behind\n  ProxyJump Jump\n\nHost Jump\n  User test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	servers = []dao.Server{
+		{Name: "a", Host: "MyHost", Port: 22, User: "root"},
+		{Name: "b", Host: "Behind", Port: 22, User: "root"},
+		{Name: "c", Host: "10.0.0.6", Port: 22, User: "root", Bastions: []dao.Bastion{{Host: "Jump", Port: 22, User: "root"}}},
+	}
+	if _, err := ParseServers(&sshConfig, &servers, &core.RunFlags{}, "inventory"); err != nil {
+		t.Fatal(err)
+	}
+	if servers[0].Host != "MyHost" || servers[0].User != "deploy" {
+		t.Errorf("server is %s@%s, want deploy@MyHost", servers[0].User, servers[0].Host)
+	}
+	for _, server := range servers[1:] {
+		if len(server.Bastions) != 1 || server.Bastions[0].Host != "Jump" || server.Bastions[0].User != "test" {
+			t.Errorf("%s has bastions %+v, want test@Jump", server.Name, server.Bastions)
+		}
+	}
 }

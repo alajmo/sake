@@ -624,6 +624,16 @@ func (run *Run) SetClients(
 	return unreachable, nil
 }
 
+// hostNameAsWritten returns the host as written in sake or the ssh config if
+// the HostName is that host in another case: the ssh config gives a Host
+// section without a HostName its name in lower case
+func hostNameAsWritten(hostName, host string) string {
+	if strings.EqualFold(hostName, host) {
+		return host
+	}
+	return hostName
+}
+
 func (run *Run) CleanupClients() {
 	clients := run.RemoteClients
 
@@ -698,7 +708,7 @@ func ParseServers(
 		if proxyJump := serv.ProxyJump; proxyJump != "" && len((*servers)[i].Bastions) == 0 {
 			if hostName := cfg(proxyJump).HostName; hostName != "" {
 				// 1. proxyjump alias
-				bastionHost := hostName
+				bastionHost := hostNameAsWritten(hostName, proxyJump)
 				bastionPort := (*servers)[i].Port
 				bastionUser := (*servers)[i].User
 				port := cfg(proxyJump).Port
@@ -790,7 +800,7 @@ func ParseServers(
 						bastionUser = cfg(bastion.Host).User
 					}
 
-					(*servers)[i].Bastions[j].Host = bastionHost
+					(*servers)[i].Bastions[j].Host = hostNameAsWritten(bastionHost, bastion.Host)
 					(*servers)[i].Bastions[j].User = bastionUser
 					(*servers)[i].Bastions[j].Port = bastionPort
 				}
@@ -846,7 +856,7 @@ func ParseServers(
 		// HostName
 		host := serv.HostName
 		if host != "" {
-			(*servers)[i].Host = host
+			(*servers)[i].Host = hostNameAsWritten(host, (*servers)[i].Host)
 		}
 
 		// User
