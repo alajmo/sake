@@ -3,6 +3,7 @@ package core
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -293,5 +294,22 @@ func TestIncludeBaseDir(t *testing.T) {
 		if got := newIncludes(path).baseDir; got != want {
 			t.Errorf("a relative Include of %s is in %q, want %q", path, got, want)
 		}
+	}
+}
+
+// A trailing comment on a line isn't read as arguments
+func TestSSHConfigTrailingComment(t *testing.T) {
+	content := "Host bastion # prod jump\n  IdentityAgent /1p.sock # the 1Password agent\n"
+	config, err := parseSSHConfig(strings.NewReader(content), "config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for host, want := range map[string]string{"bastion": "/1p.sock", "prod": "", "jump": "", "#": ""} {
+		if got := config.IdentityAgent(host); got != want {
+			t.Errorf("IdentityAgent(%q) = %q, want %q", host, got, want)
+		}
+	}
+	if got := configFields(`a#b "c # d" e`); !slices.Equal(got, []string{"a#b", "c # d", "e"}) {
+		t.Errorf("configFields gives %q, want a # inside an argument or quotes kept", got)
 	}
 }

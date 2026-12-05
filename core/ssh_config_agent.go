@@ -167,12 +167,16 @@ func splitConfigLine(line string) (string, string) {
 }
 
 // configFields splits ssh config arguments on blanks, where double quotes
-// keep blanks in an argument
+// keep blanks in an argument. An argument that starts with # starts a
+// comment, which ends them, as in ssh.
 func configFields(args string) []string {
 	var fields []string
 	var field strings.Builder
 	inField, quoted := false, false
 	for _, c := range args {
+		if c == '#' && !inField && !quoted {
+			break
+		}
 		switch {
 		case c == '"':
 			quoted = !quoted
