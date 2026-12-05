@@ -3,6 +3,7 @@ package run
 import (
 	"testing"
 
+	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
 	"github.com/alajmo/sake/core/test"
 )
@@ -57,4 +58,32 @@ func TestQuoteRemoteDir(t *testing.T) {
 	test.CheckEqS(t, quoteRemoteDir("/opt/app"), `'/opt/app'`)
 	test.CheckEqS(t, quoteRemoteDir("it's"), `'it'\''s'`)
 	test.CheckEqS(t, quoteRemoteDir("~user/x"), `'~user/x'`)
+}
+
+// parseTask runs ParseTask on a task with two commands, with the flags that
+// set marks as given on the command line
+func parseTask(t *testing.T, task dao.Task, config dao.Config, flags core.RunFlags, set core.SetRunFlags) *dao.Task {
+	t.Helper()
+	run := Run{Task: &task, Config: config, Canceler: NewCanceler()}
+	if err := run.ParseTask(nil, nil, &flags, &set); err != nil {
+		t.Fatal(err)
+	}
+	return run.Task
+}
+
+func TestParseTaskTTYFlag(t *testing.T) {
+	task := dao.Task{Tasks: []dao.TaskCmd{{Cmd: "a"}, {Cmd: "b"}}}
+
+	parsed := parseTask(t, task, dao.Config{}, core.RunFlags{TTY: true}, core.SetRunFlags{TTY: true})
+	for _, cmd := range parsed.Tasks {
+		if !cmd.TTY {
+			t.Fatalf("--tty didn't set tty on %q", cmd.Cmd)
+		}
+	}
+
+	task = dao.Task{Tasks: []dao.TaskCmd{{Cmd: "a", TTY: true}}}
+	parsed = parseTask(t, task, dao.Config{}, core.RunFlags{}, core.SetRunFlags{})
+	if !parsed.Tasks[0].TTY {
+		t.Fatal("a command's own tty was dropped without --tty")
+	}
 }

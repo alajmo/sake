@@ -934,6 +934,12 @@ func (run *Run) ParseTask(
 			run.Task.Tasks[j].Local = runFlags.Local
 		}
 
+		// The runners read tty from each command, so the flag has to be copied
+		// to them, as local is
+		if setRunFlags.TTY {
+			run.Task.Tasks[j].TTY = runFlags.TTY
+		}
+
 		envs, err := dao.ParseTaskEnvContext(run.Canceler.Context(), run.Task.Tasks[j].Envs, userArgs, run.Task.Envs, configEnv)
 		if err != nil {
 			return err
