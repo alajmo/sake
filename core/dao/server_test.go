@@ -220,7 +220,7 @@ func TestTargetRange(t *testing.T) {
 }
 
 // Each inventory host gets its own S_HOST, also when the parent's envs have
-// spare capacity
+// spare capacity, and keeps the parent's bastions
 func TestCreateInventoryServers(t *testing.T) {
 	envs := make([]string, 1, 8)
 	envs[0] = "S_NAME=inv"
@@ -244,6 +244,9 @@ func TestCreateInventoryServers(t *testing.T) {
 	for i, want := range []string{"S_HOST=10.0.0.1", "S_HOST=10.0.0.2"} {
 		if !slices.Contains(servers[i].Envs, want) {
 			t.Errorf("host %d has envs %v, want %s", i, servers[i].Envs, want)
+		}
+		if len(servers[i].Bastions) != 1 || servers[i].Bastions[0].Host != "bastion" {
+			t.Errorf("host %d has bastions %v, want the parent's", i, servers[i].Bastions)
 		}
 	}
 }

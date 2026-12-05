@@ -976,6 +976,7 @@ func CreateInventoryServers(inputHost string, i int, server Server, userArgs []s
 		Group:        server.Group,
 		Desc:         server.Desc,
 		Host:         host,
+		Bastions:     server.Bastions,
 		User:         user,
 		Port:         port,
 		Local:        server.Local,
