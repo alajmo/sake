@@ -4,10 +4,14 @@ package run
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/alajmo/sake/core"
+	"github.com/alajmo/sake/core/dao"
 )
 
 // runLocal runs cmd on a new local client with runTextCmd, or runTableCmd
@@ -82,5 +86,46 @@ func TestOutputCollectsBothStreams(t *testing.T) {
 		if n := strings.Count(out, "e\n"); n != 200 {
 			t.Errorf("table %v collected %d lines from stderr, want 200", table, n)
 		}
+	}
+}
+
+// runText runs the commands of a task with spec on one local server, with
+// text output, and returns Text's error
+func runText(t *testing.T, spec dao.Spec, cmds ...string) error {
+	t.Helper()
+	task := dao.Task{Name: "t", Spec: spec, Theme: dao.DEFAULT_THEME}
+	for _, cmd := range cmds {
+		task.Tasks = append(task.Tasks, dao.TaskCmd{Name: cmd, Cmd: cmd, Shell: "sh -c"})
+	}
+	server := dao.Server{Name: "local", Host: "localhost", Local: true}
+	run := Run{
+		Task:         &task,
+		Servers:      []dao.Server{server},
+		LocalClients: map[string]Client{"local": &LocalhostClient{Sessions: make([]LocalSession, len(cmds))}},
+	}
+
+	var out bytes.Buffer
+	_, err := run.Text(false, &out, &out)
+	return err
+}
+
+// Text output exits non-zero when failures stop the run, as table output
+// does, also without any_errors_fatal
+func TestTextExitsWhenFailuresStopTheRun(t *testing.T) {
+	spec := dao.DEFAULT_SPEC
+	spec.AnyErrorsFatal = false
+	spec.MaxFailPercentage = 0
+	spec.Batch = 1 // as ParseTask sets it
+
+	var execErr *core.ExecError
+	err := runText(t, spec, "exit 3", "true")
+	if !errors.As(err, &execErr) || execErr.ExitCode != 3 {
+		t.Errorf("a run stopped by a failure returned %v, want exit code 3", err)
+	}
+
+	// Failures below max_fail_percentage don't stop the run, nor fail it
+	spec.MaxFailPercentage = 100
+	if err := runText(t, spec, "exit 3", "true"); err != nil {
+		t.Errorf("a run that went on after a failure returned %v, want nil", err)
 	}
 }

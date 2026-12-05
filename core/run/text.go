@@ -85,7 +85,9 @@ func (run *Run) Text(dryRun bool, stdout io.Writer, stderr io.Writer) (dao.Repor
 		}
 	}
 
-	if err != nil && run.Task.Spec.AnyErrorsFatal {
+	// The strategies return an error when failures stopped the run, which
+	// exits non-zero, as with table output
+	if err != nil {
 		switch err := err.(type) {
 		case *ssh.ExitError:
 			return reportData, &core.ExecError{Err: err, ExitCode: err.ExitStatus()}
