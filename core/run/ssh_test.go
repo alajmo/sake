@@ -512,3 +512,25 @@ func TestRunClosesSessionThatFailsToStart(t *testing.T) {
 		}
 	}
 }
+
+// A local server doesn't connect over SSH, so sake run doesn't load its key
+// or password: no passphrase prompt, and no $(...) evaluation of it
+func TestSetClientsSkipsLocalServerAuth(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "evaluated")
+	password := "$(touch " + marker + ")"
+	servers := []dao.Server{{Name: "local", Host: "localhost", Local: true, Password: &password}}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	runner := &Run{Servers: servers, Task: task, Config: dao.Config{DefaultTimeout: 1}}
+
+	numClients := len(servers) * 2
+	unreachable, err := runner.SetClients(task, &core.RunFlags{}, numClients, make(chan Client, numClients), make(chan ErrConnect, numClients))
+	if err != nil || len(unreachable) > 0 {
+		t.Fatalf("connecting gives %v, %+v", err, unreachable)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the local server's password was evaluated")
+	}
+	if _, ok := runner.LocalClients["local"]; !ok {
+		t.Error("local server has no client")
+	}
+}

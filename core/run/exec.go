@@ -474,13 +474,15 @@ func (run *Run) SetClients(
 	skipRemote := make(map[string]bool)
 	passphraseErrs := make(map[string]error)
 	for _, server := range run.Servers {
+		// A local server doesn't connect over SSH, so it needs no key or
+		// password, and asking for its key's passphrase would only be in the way
+		if server.Local {
+			continue
+		}
+
 		err := populateSigners(run.Canceler.Context(), server, &signers, run.NoPrompt)
 		var passErr *PassphraseError
 		if errors.As(err, &passErr) {
-			// A local server doesn't use the key
-			if server.Local {
-				continue
-			}
 			if len(signers.agentSigners) > 0 {
 				passphraseErrs[server.Name] = err
 				continue
