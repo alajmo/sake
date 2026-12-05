@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -232,5 +233,19 @@ func TestLocalShellWithSeveralFlags(t *testing.T) {
 	}
 	if string(out) != "ok\n" {
 		t.Errorf("shell `sh -e -c` printed %q, want %q", out, "ok\n")
+	}
+}
+
+// A tty task's env replaces the user's variables of the same name, as
+// getenv returns the first one
+func TestOverrideEnv(t *testing.T) {
+	env := []string{"PATH=/usr/bin", "LANG=C", "HOME=/home/me"}
+	got := overrideEnv(env, []string{"LANG=en_US.UTF-8", "FOO=bar"})
+	want := []string{"PATH=/usr/bin", "HOME=/home/me", "LANG=en_US.UTF-8", "FOO=bar"}
+	if !slices.Equal(got, want) {
+		t.Errorf("overrideEnv() = %q, want %q", got, want)
+	}
+	if env[1] != "LANG=C" {
+		t.Errorf("overrideEnv() changed its input to %q", env)
 	}
 }
