@@ -120,7 +120,7 @@ func (c *LocalhostClient) Run(i int, env []string, workDir string, shell string,
 
 	// The program and its arguments are resolved from cmd.Dir, so make relative
 	// paths absolute to resolve them from where sake was started.
-	args := strings.SplitN(shell, " ", 2)
+	args := strings.Fields(shell)
 	shellProgram := args[0]
 	if filepath.Base(shellProgram) != shellProgram {
 		shellProgram = absFromCwd(shellProgram)

@@ -17,7 +17,7 @@ func EvaluateInventory(
 	serverEnvs []string,
 	userEnvs []string,
 ) ([]string, error) {
-	args := strings.SplitN(shell, " ", 2)
+	args := strings.Fields(shell)
 	shellProgram := args[0]
 	shellFlag := append(args[1:], input)
 

@@ -128,3 +128,10 @@ func TestEvaluateRange(t *testing.T) {
 	_, err = EvaluateRange("192.[1:2:1:2]")
 	test.IsError(t, err)
 }
+
+// An inventory shell with several flags gets each as its own argument
+func TestEvaluateInventoryShellWithSeveralFlags(t *testing.T) {
+	hosts, err := EvaluateInventory("sh -e -c", "", "echo 192.168.0.1", []string{}, []string{})
+	test.CheckErr(t, err)
+	test.CheckEqualStringArr(t, hosts, []string{"192.168.0.1"})
+}

@@ -5,6 +5,7 @@ package run
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -215,5 +216,21 @@ func TestStopKillsCommandsIgnoringTerm(t *testing.T) {
 	StopLocalCommands()
 	if !ended(quit) {
 		t.Error("a command that ignores SIGTERM still runs after StopLocalCommands")
+	}
+}
+
+// A local shell with several flags gets each as its own argument
+func TestLocalShellWithSeveralFlags(t *testing.T) {
+	client := &LocalhostClient{Sessions: []LocalSession{{}}}
+	if err := client.Run(0, nil, "", "sh -e -c", "echo ok"); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := io.ReadAll(client.Stdout(0))
+	stderr, _ := io.ReadAll(client.Stderr(0))
+	if err := client.Wait(0); err != nil {
+		t.Fatalf("shell `sh -e -c` failed: %v: %s", err, stderr)
+	}
+	if string(out) != "ok\n" {
+		t.Errorf("shell `sh -e -c` printed %q, want %q", out, "ok\n")
 	}
 }
