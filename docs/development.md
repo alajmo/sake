@@ -46,8 +46,8 @@ The following workflow is used for releasing a new `sake` version:
    - `make build`
    - `make build-all`
 3. Pass all integration and unit tests locally
-   - `make integration-test`
-   - `make unit-test`
+   - `make test-integration`
+   - `make test-unit`
 4. Run benchmarks and profiler to check performance
    - `make benchmark`
 5. Update `config.md` and `config.man` if any config changes and generate manpage

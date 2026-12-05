@@ -1,0 +1,405 @@
+package run
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
+
+	"github.com/alajmo/sake/core"
+	"github.com/alajmo/sake/core/dao"
+)
+
+// writeKey writes a new private key, encrypted if passphrase isn't empty, and
+// returns its path, public key and private key
+func writeKey(t *testing.T, passphrase string) (string, ssh.PublicKey, ed25519.PrivateKey) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var block *pem.Block
+	if passphrase == "" {
+		block, err = ssh.MarshalPrivateKey(priv, "")
+	} else {
+		block, err = ssh.MarshalPrivateKeyWithPassphrase(priv, "", []byte(passphrase))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(t.TempDir(), "id_ed25519")
+	if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	sshPub, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path, sshPub, priv
+}
+
+// startAgent serves an ssh-agent with keys, at SSH_AUTH_SOCK
+func startAgent(t *testing.T, keys ...ed25519.PrivateKey) {
+	t.Helper()
+	keyring := agent.NewKeyring()
+	for _, key := range keys {
+		if err := keyring.Add(agent.AddedKey{PrivateKey: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Unix socket paths are short (104 bytes on macOS), which t.TempDir()'s
+	// path can be longer than
+	dir, err := os.MkdirTemp("", "sake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "agent.sock")
+	listener, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() { _ = agent.ServeAgent(keyring, conn) }()
+		}
+	}()
+	t.Setenv("SSH_AUTH_SOCK", sock)
+}
+
+// startSSHServer serves SSH on localhost, accepting only the key authorized,
+// and returns its port. It forwards connections (direct-tcpip), as a bastion
+// does, and has no sessions.
+func startSSHServer(t *testing.T, authorized ssh.PublicKey) uint16 {
+	t.Helper()
+	_, hostKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostSigner, err := ssh.NewSignerFromKey(hostKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := &ssh.ServerConfig{
+		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if bytes.Equal(key.Marshal(), authorized.Marshal()) {
+				return nil, nil
+			}
+			return nil, errors.New("unknown key")
+		},
+	}
+	config.AddHostKey(hostSigner)
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				_, chans, reqs, err := ssh.NewServerConn(conn, config)
+				if err != nil {
+					_ = conn.Close()
+					return
+				}
+				go ssh.DiscardRequests(reqs)
+				for ch := range chans {
+					if ch.ChannelType() != "direct-tcpip" {
+						_ = ch.Reject(ssh.Prohibited, "no sessions")
+						continue
+					}
+					go forward(ch)
+				}
+			}()
+		}
+	}()
+	return uint16(listener.Addr().(*net.TCPAddr).Port)
+}
+
+// forward connects a direct-tcpip channel to the address it asks for
+func forward(newCh ssh.NewChannel) {
+	var to struct {
+		Host       string
+		Port       uint32
+		OriginHost string
+		OriginPort uint32
+	}
+	if err := ssh.Unmarshal(newCh.ExtraData(), &to); err != nil {
+		_ = newCh.Reject(ssh.ConnectionFailed, err.Error())
+		return
+	}
+	target, err := net.Dial("tcp", net.JoinHostPort(to.Host, strconv.Itoa(int(to.Port))))
+	if err != nil {
+		_ = newCh.Reject(ssh.ConnectionFailed, err.Error())
+		return
+	}
+	ch, reqs, err := newCh.Accept()
+	if err != nil {
+		_ = target.Close()
+		return
+	}
+	go ssh.DiscardRequests(reqs)
+	go func() { _, _ = io.Copy(ch, target); _ = ch.Close() }()
+	go func() { _, _ = io.Copy(target, ch); _ = target.Close() }()
+}
+
+// startSilentServer accepts TCP connections on localhost and never answers,
+// like a host whose SSH server hangs, and returns its port
+func startSilentServer(t *testing.T) uint16 {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+		}
+	}()
+	return uint16(listener.Addr().(*net.TCPAddr).Port)
+}
+
+// Without a prompt, a known host passes, and an unknown host fails without
+// being added to the known hosts
+func TestVerifyHostNoPrompt(t *testing.T) {
+	knownHosts := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(knownHosts, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, knownKey, _ := writeKey(t, "")
+	_, unknownKey, _ := writeKey(t, "")
+	if err := AddKnownHost("192.0.2.1:22", knownKey, knownHosts); err != nil {
+		t.Fatal(err)
+	}
+	remote := &net.TCPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 22}
+	var mu sync.Mutex
+
+	if err := VerifyHost(knownHosts, &mu, true, "192.0.2.1:22", remote, knownKey); err != nil {
+		t.Errorf("known host fails: %v", err)
+	}
+
+	before, err := os.ReadFile(knownHosts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = VerifyHost(knownHosts, &mu, true, "192.0.2.2:22", remote, unknownKey)
+	if err == nil || !strings.Contains(err.Error(), "unknown host") {
+		t.Errorf("unknown host gives %v, want an unknown host error", err)
+	}
+	after, err := os.ReadFile(knownHosts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Errorf("unknown host is added to the known hosts:\n%s", after)
+	}
+	if !mu.TryLock() {
+		t.Error("the mutex is left locked")
+	}
+}
+
+// Without a prompt, a server whose identity file needs a passphrase is
+// unreachable, and a local server with the same file still gets a client
+func TestSetClientsNoPromptPassphrase(t *testing.T) {
+	t.Setenv("SSH_AUTH_SOCK", "")
+	if err := os.Unsetenv("SSH_AUTH_SOCK"); err != nil {
+		t.Fatal(err)
+	}
+	identity, _, _ := writeKey(t, "secret")
+
+	servers := []dao.Server{
+		{Name: "local", Host: "localhost", Local: true, IdentityFile: &identity},
+		// Nothing listens on port 1, if sake connects
+		{Name: "remote", Host: "127.0.0.1", Port: 1, IdentityFile: &identity},
+	}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	runner := &Run{Servers: servers, Task: task, Config: dao.Config{DefaultTimeout: 1}, NoPrompt: true}
+
+	numClients := len(servers) * 2
+	unreachable, err := runner.SetClients(task, &core.RunFlags{}, numClients, make(chan Client, numClients), make(chan ErrConnect, numClients))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unreachable) != 1 || unreachable[0].Name != "remote" || !strings.Contains(unreachable[0].Reason, "needs a passphrase") {
+		t.Errorf("unreachable servers are %+v, want remote, which needs a passphrase", unreachable)
+	}
+	if _, ok := runner.LocalClients["local"]; !ok {
+		t.Error("local server has no client")
+	}
+}
+
+// Without a prompt, a server whose identity file needs a passphrase connects
+// with the ssh-agent's keys, as the key may be there without its .pub file.
+// If they don't work, the reason also names the key.
+func TestSetClientsNoPromptPassphraseWithAgent(t *testing.T) {
+	inAgent, inAgentPub, inAgentPriv := writeKey(t, "secret")
+	notInAgent, notInAgentPub, _ := writeKey(t, "secret")
+	startAgent(t, inAgentPriv)
+
+	servers := []dao.Server{
+		{Name: "in-agent", Host: "127.0.0.1", Port: startSSHServer(t, inAgentPub), User: "test", IdentityFile: &inAgent},
+		{Name: "not-in-agent", Host: "127.0.0.1", Port: startSSHServer(t, notInAgentPub), User: "test", IdentityFile: &notInAgent},
+	}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	runner := &Run{Servers: servers, Task: task, Config: dao.Config{DefaultTimeout: 5, DisableVerifyHost: true}, NoPrompt: true}
+
+	numClients := len(servers) * 2
+	unreachable, err := runner.SetClients(task, &core.RunFlags{}, numClients, make(chan Client, numClients), make(chan ErrConnect, numClients))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(runner.CleanupClients)
+
+	if _, ok := runner.RemoteClients["in-agent"]; !ok {
+		t.Errorf("in-agent doesn't connect with the agent's key, unreachable servers are %+v", unreachable)
+	}
+	if len(unreachable) != 1 || unreachable[0].Name != "not-in-agent" ||
+		!strings.Contains(unreachable[0].Reason, "unable to authenticate") || !strings.Contains(unreachable[0].Reason, "needs a passphrase") {
+		t.Errorf("unreachable servers are %+v, want not-in-agent, which can't authenticate and needs a passphrase", unreachable)
+	}
+}
+
+// Canceling a run closes its SSH connections
+func TestCancelerClosesConnections(t *testing.T) {
+	identity, pub, priv := writeKey(t, "secret")
+	startAgent(t, priv)
+	servers := []dao.Server{{Name: "remote", Host: "127.0.0.1", Port: startSSHServer(t, pub), User: "test", IdentityFile: &identity}}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	canceler := NewCanceler()
+	runner := &Run{Servers: servers, Task: task, Config: dao.Config{DefaultTimeout: 5, DisableVerifyHost: true}, NoPrompt: true, Canceler: canceler}
+
+	numClients := len(servers) * 2
+	unreachable, err := runner.SetClients(task, &core.RunFlags{}, numClients, make(chan Client, numClients), make(chan ErrConnect, numClients))
+	if err != nil || len(unreachable) > 0 {
+		t.Fatalf("connecting gives %v, %+v", err, unreachable)
+	}
+	t.Cleanup(runner.CleanupClients)
+
+	canceler.Cancel()
+
+	closed := make(chan error, 1)
+	go func() { closed <- runner.RemoteClients["remote"].(*SSHClient).conn.Wait() }()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the connection is still open after Cancel")
+	}
+}
+
+// Canceling a run aborts the SSH connections it's making
+func TestCancelerAbortsConnecting(t *testing.T) {
+	// A server that accepts connections and never answers
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+		}
+	}()
+
+	password := "unused"
+	servers := []dao.Server{{Name: "silent", Host: "127.0.0.1", Port: uint16(listener.Addr().(*net.TCPAddr).Port), User: "test", Password: &password}}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	canceler := NewCanceler()
+	runner := &Run{Servers: servers, Task: task, Config: dao.Config{DefaultTimeout: 20, DisableVerifyHost: true}, NoPrompt: true, Canceler: canceler}
+
+	time.AfterFunc(200*time.Millisecond, canceler.Cancel)
+	done := make(chan error, 1)
+	go func() {
+		numClients := len(servers) * 2
+		_, err := runner.SetClients(task, &core.RunFlags{}, numClients, make(chan Client, numClients), make(chan ErrConnect, numClients))
+		done <- err
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("connecting goes on after Cancel")
+	}
+}
+
+// Canceling a run aborts a connection being made through a bastion
+func TestCancelerAbortsConnectingThroughBastion(t *testing.T) {
+	identity, pub, priv := writeKey(t, "secret")
+	startAgent(t, priv)
+	bastion := dao.Bastion{Host: "127.0.0.1", Port: startSSHServer(t, pub), User: "test"}
+	servers := []dao.Server{{
+		Name: "behind", Host: "127.0.0.1", Port: startSilentServer(t), User: "test",
+		IdentityFile: &identity, Bastions: []dao.Bastion{bastion},
+	}}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	canceler := NewCanceler()
+	runner := &Run{Servers: servers, Task: task, Config: dao.Config{DefaultTimeout: 20, DisableVerifyHost: true}, NoPrompt: true, Canceler: canceler}
+
+	time.AfterFunc(300*time.Millisecond, canceler.Cancel)
+	done := make(chan error, 1)
+	go func() {
+		numClients := len(servers) * 2
+		_, err := runner.SetClients(task, &core.RunFlags{}, numClients, make(chan Client, numClients), make(chan ErrConnect, numClients))
+		done <- err
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("connecting through the bastion goes on after Cancel")
+	}
+}
+
+// Cancel returns at once, also when a stop blocks
+func TestCancelDoesntWaitForStops(t *testing.T) {
+	canceler := NewCanceler()
+	blocked := make(chan struct{})
+	t.Cleanup(func() { close(blocked) })
+	if _, err := canceler.start(func() error { return nil }, func() { <-blocked }); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan bool)
+	go func() {
+		canceler.Cancel()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Cancel waits for a stop that blocks")
+	}
+}

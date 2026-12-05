@@ -1,6 +1,7 @@
 package dao
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -378,12 +379,18 @@ func (c *ConfigYAML) ParseTasksYAML() ([]Task, []ResourceErrors[Task]) {
 }
 
 func ParseTaskEnv(cmdEnv []string, userEnv []string, parentEnv []string, configEnv []string) ([]string, error) {
-	cmdEnv, err := EvaluateEnv(cmdEnv)
+	return ParseTaskEnvContext(context.Background(), cmdEnv, userEnv, parentEnv, configEnv)
+}
+
+// ParseTaskEnvContext is ParseTaskEnv, whose $(...) commands canceling ctx
+// stops
+func ParseTaskEnvContext(ctx context.Context, cmdEnv []string, userEnv []string, parentEnv []string, configEnv []string) ([]string, error) {
+	cmdEnv, err := EvaluateEnvContext(ctx, cmdEnv)
 	if err != nil {
 		return []string{}, err
 	}
 
-	pEnv, err := EvaluateEnv(parentEnv)
+	pEnv, err := EvaluateEnvContext(ctx, parentEnv)
 	if err != nil {
 		return []string{}, err
 	}

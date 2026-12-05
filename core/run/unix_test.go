@@ -3,10 +3,17 @@
 package run
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestCheckDirNoSearchPermission(t *testing.T) {
@@ -23,5 +30,190 @@ func TestCheckDirNoSearchPermission(t *testing.T) {
 	err := checkDir(dir)
 	if err == nil || !strings.Contains(err.Error(), "chdir "+dir+": permission denied") {
 		t.Fatalf("checkDir(%q) = %v, want a chdir permission denied error", dir, err)
+	}
+}
+
+// alive reports whether the process pid runs (a zombie doesn't)
+func alive(pid int) bool {
+	if syscall.Kill(pid, 0) != nil {
+		return false
+	}
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return true
+	}
+	_, state, _ := strings.Cut(string(stat), ") ")
+	return !strings.HasPrefix(state, "Z")
+}
+
+// startSleeper runs a command that starts `sleep 30` in the background, and
+// returns the client and the pid of sleep
+func startSleeper(t *testing.T, ownProcessGroup bool) (*LocalhostClient, int) {
+	t.Helper()
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	client := &LocalhostClient{Sessions: []LocalSession{{}}, OwnProcessGroup: ownProcessGroup}
+	if err := client.Run(0, nil, "", "sh -c", fmt.Sprintf("sleep 30 & echo $! > %s; wait", pidFile)); err != nil {
+		t.Fatal(err)
+	}
+
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		data, _ := os.ReadFile(pidFile)
+		if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+			return client, pid
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the command didn't start sleep")
+		}
+	}
+}
+
+// StopLocalCommands stops a command started in its own process group, with
+// the processes it started, and leaves other commands (the CLI's) alone
+func TestStopLocalCommands(t *testing.T) {
+	other, otherSleep := startSleeper(t, false)
+	t.Cleanup(func() {
+		_ = syscall.Kill(otherSleep, syscall.SIGKILL)
+		_ = other.Sessions[0].cmd.Process.Kill()
+		_ = other.Wait(0)
+	})
+	client, sleep := startSleeper(t, true)
+	t.Cleanup(resetStopLocalCommands)
+
+	// Like a run, which waits for its commands
+	done := make(chan error, 1)
+	go func() { done <- client.Wait(0) }()
+
+	StopLocalCommands()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the command still runs")
+	}
+	for deadline := time.Now().Add(5 * time.Second); alive(sleep); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the command's sleep still runs")
+		}
+	}
+
+	if !alive(otherSleep) {
+		t.Error("a command not in its own process group is stopped")
+	}
+
+	// sake is quitting, so no more commands start
+	if err := client.Run(0, nil, "", "sh -c", "true"); err == nil {
+		_ = client.Wait(0)
+		t.Error("a command starts after StopLocalCommands")
+	}
+}
+
+// resetStopLocalCommands lets commands start again after StopLocalCommands
+func resetStopLocalCommands() {
+	ownGroupCmds.Lock()
+	ownGroupCmds.stopped = false
+	ownGroupCmds.Unlock()
+}
+
+// A command in its own process group is in its own session too, without
+// sake's terminal, so reading the terminal fails instead of stopping it
+func TestOwnProcessGroupSession(t *testing.T) {
+	client, _ := startSleeper(t, true)
+	t.Cleanup(func() {
+		StopLocalCommands()
+		_ = client.Wait(0)
+		resetStopLocalCommands()
+	})
+
+	pid := client.Sessions[0].cmd.Process.Pid
+	if sid, err := unix.Getsid(pid); err != nil || sid != pid {
+		t.Errorf("command's session is %d (%v), want its own, %d", sid, err, pid)
+	}
+}
+
+// Canceling a run stops its local commands, with the processes they started,
+// and keeps it from starting more
+func TestCancelerStopsLocalCommands(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	canceler := NewCanceler()
+	client := &LocalhostClient{Sessions: []LocalSession{{}}, OwnProcessGroup: true, Canceler: canceler}
+	if err := client.Run(0, nil, "", "sh -c", fmt.Sprintf("sleep 30 & echo $! > %s; wait", pidFile)); err != nil {
+		t.Fatal(err)
+	}
+	var sleep int
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		data, _ := os.ReadFile(pidFile)
+		if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+			sleep = pid
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the command didn't start sleep")
+		}
+	}
+
+	canceler.Cancel()
+
+	done := make(chan error, 1)
+	go func() { done <- client.Wait(0) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the command still runs")
+	}
+	for deadline := time.Now().Add(5 * time.Second); alive(sleep); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the command's sleep still runs")
+		}
+	}
+
+	if err := client.Run(0, nil, "", "sh -c", "true"); !errors.Is(err, ErrCanceled) {
+		if err == nil {
+			_ = client.Wait(0)
+		}
+		t.Errorf("a command after Cancel gives %v, want ErrCanceled", err)
+	}
+}
+
+// A command that ignores SIGTERM gets SIGKILL after killGrace, when its run
+// is canceled and when sake quits
+func TestStopKillsCommandsIgnoringTerm(t *testing.T) {
+	previous := killGrace.Load()
+	killGrace.Store(int64(200 * time.Millisecond))
+	t.Cleanup(func() { killGrace.Store(previous) })
+
+	start := func(canceler *Canceler) *LocalhostClient {
+		t.Helper()
+		client := &LocalhostClient{Sessions: []LocalSession{{}}, OwnProcessGroup: true, Canceler: canceler}
+		// sleep inherits the ignored SIGTERM
+		if err := client.Run(0, nil, "", "sh -c", "trap '' TERM; sleep 30"); err != nil {
+			t.Fatal(err)
+		}
+		// Let sh set the trap
+		time.Sleep(100 * time.Millisecond)
+		return client
+	}
+	ended := func(client *LocalhostClient) bool {
+		done := make(chan error, 1)
+		go func() { done <- client.Wait(0) }()
+		select {
+		case <-done:
+			return true
+		case <-time.After(5 * time.Second):
+			return false
+		}
+	}
+
+	canceler := NewCanceler()
+	canceled := start(canceler)
+	canceler.Cancel()
+	if !ended(canceled) {
+		t.Error("a canceled command that ignores SIGTERM still runs")
+	}
+
+	t.Cleanup(resetStopLocalCommands)
+	quit := start(nil)
+	StopLocalCommands()
+	if !ended(quit) {
+		t.Error("a command that ignores SIGTERM still runs after StopLocalCommands")
 	}
 }
