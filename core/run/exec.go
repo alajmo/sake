@@ -733,8 +733,15 @@ func ParseServers(
 	dao.SortServers(order, servers)
 
 	if runFlags.IdentityFile != "" {
+		// The key is matched in the agent with its .pub file, so the
+		// server's own .pub file goes with it
+		var pubFile *string
+		if pub := runFlags.IdentityFile + ".pub"; fileExists(pub) {
+			pubFile = &pub
+		}
 		for i := range *servers {
 			(*servers)[i].IdentityFile = &runFlags.IdentityFile
+			(*servers)[i].PubFile = pubFile
 		}
 	}
 

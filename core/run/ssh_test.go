@@ -1437,3 +1437,27 @@ func TestBastionUsesItsOwnIdentityFile(t *testing.T) {
 		t.Errorf("the server isn't reachable through its bastion: %+v", unreachable)
 	}
 }
+
+// --identity-file replaces the .pub file too, which the key is matched with
+// in the agent, so a server's own key in the agent isn't used instead
+func TestParseServersIdentityFileFlagReplacesPubFile(t *testing.T) {
+	own, ownPub, _ := writeKey(t, "")
+	ownPubFile := writePubFile(t, own, ownPub)
+	flag, flagPub, _ := writeKey(t, "")
+	flagPubFile := writePubFile(t, flag, flagPub)
+	noPub, _, _ := writeKey(t, "")
+	sshConfig := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(sshConfig, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for file, want := range map[string]*string{flag: flagPubFile, noPub: nil} {
+		servers := []dao.Server{{Name: "a", Host: "10.0.0.1", Port: 22, User: "root", IdentityFile: &own, PubFile: ownPubFile}}
+		if _, err := ParseServers(&sshConfig, &servers, &core.RunFlags{IdentityFile: file}, "inventory"); err != nil {
+			t.Fatal(err)
+		}
+		if got := servers[0].PubFile; (got == nil) != (want == nil) || (got != nil && *got != *want) {
+			t.Errorf("with --identity-file %s the .pub file is %v, want %v", file, got, want)
+		}
+	}
+}
