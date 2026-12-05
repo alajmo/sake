@@ -1319,6 +1319,72 @@ func TestParseServersIgnoresHostCase(t *testing.T) {
 	}
 }
 
+// Each hop of a ProxyJump list is resolved with its own section, as in ssh,
+// where a user or port the hop sets wins, and ProxyJump none is no bastion
+func TestParseServersProxyJumpList(t *testing.T) {
+	jumpKey, jumpPub, _ := writeKey(t, "")
+	writePubFile(t, jumpKey, jumpPub)
+	sshConfig := filepath.Join(t.TempDir(), "config")
+	content := `
+Host jump1
+  HostName 10.0.0.1
+  User j1
+  Port 2201
+  IdentityFile ` + jumpKey + `
+Host jump2
+  HostName 10.0.0.2
+  User j2
+Host behind
+  ProxyJump jump1,admin@jump2:2202,10.0.0.3
+Host direct
+  ProxyJump none
+Host broken
+  ProxyJump jump1,bad/host
+Host *
+  ProxyJump jump1
+`
+	if err := os.WriteFile(sshConfig, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	servers := []dao.Server{
+		{Name: "behind", Host: "behind", Port: 22, User: "test"},
+		{Name: "direct", Host: "direct", Port: 22, User: "test"},
+		{Name: "broken", Host: "broken", Port: 22, User: "test"},
+	}
+	errConnects, err := ParseServers(&sshConfig, &servers, &core.RunFlags{}, "inventory")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []dao.Bastion{
+		{Host: "10.0.0.1", User: "j1", Port: 2201},
+		{Host: "10.0.0.2", User: "admin", Port: 2202},
+		{Host: "10.0.0.3", User: "test", Port: 22},
+	}
+	got := servers[0].Bastions
+	if len(got) != len(want) {
+		t.Fatalf("behind has bastions %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i].Host != want[i].Host || got[i].User != want[i].User || got[i].Port != want[i].Port {
+			t.Errorf("behind's bastion %d is %s@%s:%d, want %s@%s:%d", i, got[i].User, got[i].Host, got[i].Port, want[i].User, want[i].Host, want[i].Port)
+		}
+	}
+	if got[0].IdentityFile == nil || *got[0].IdentityFile != jumpKey || got[0].PubFile == nil {
+		t.Errorf("jump1 has IdentityFile %v, want %s with its .pub", got[0].IdentityFile, jumpKey)
+	}
+	if got[1].IdentityFile != nil {
+		t.Errorf("jump2 has IdentityFile %s, want none", *got[1].IdentityFile)
+	}
+
+	if len(servers[1].Bastions) != 0 {
+		t.Errorf("direct has bastions %+v, want none for ProxyJump none", servers[1].Bastions)
+	}
+	if len(errConnects) != 1 || errConnects[0].Name != "broken" {
+		t.Errorf("unreachable servers are %+v, want broken, with a hop it can't read", errConnects)
+	}
+}
+
 // --user and --identity-file win over the ssh config, as ssh -l and -i do
 func TestParseServersFlagsWinOverSSHConfig(t *testing.T) {
 	configKey, configPub, _ := writeKey(t, "")
@@ -1344,5 +1410,30 @@ func TestParseServersFlagsWinOverSSHConfig(t *testing.T) {
 	}
 	if servers[0].User != "admin" || servers[0].IdentityFile == nil || *servers[0].IdentityFile != "/flag/id_ed25519" {
 		t.Errorf("with flags the server is %s with %v, want admin with /flag/id_ed25519", servers[0].User, *servers[0].IdentityFile)
+	}
+}
+
+// A bastion is offered the key of its own IdentityFile, which the server's
+// identity file and agent don't have
+func TestBastionUsesItsOwnIdentityFile(t *testing.T) {
+	t.Setenv("SSH_AUTH_SOCK", "")
+	identity, serverPub, _ := writeKey(t, "")
+	bastionKey, bastionPub, _ := writeKey(t, "")
+	bastionPubFile := writePubFile(t, bastionKey, bastionPub)
+	bastionPort := startSSHServer(t, bastionPub)
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+
+	server := dao.Server{
+		Name: "behind", Host: "127.0.0.1", Port: startSSHServer(t, serverPub), User: "test", IdentityFile: &identity,
+		Bastions: []dao.Bastion{{Host: "127.0.0.1", Port: bastionPort, User: "test", IdentityFile: &bastionKey, PubFile: bastionPubFile}},
+	}
+	runner := &Run{Servers: []dao.Server{server}, Task: task, Config: dao.Config{DefaultTimeout: 5, DisableVerifyHost: true}, NoPrompt: true, Canceler: NewCanceler()}
+	unreachable, err := runner.SetClients(task, &core.RunFlags{}, 2, make(chan Client, 2), make(chan ErrConnect, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(runner.CleanupClients)
+	if _, ok := runner.RemoteClients["behind"]; !ok {
+		t.Errorf("the server isn't reachable through its bastion: %+v", unreachable)
 	}
 }

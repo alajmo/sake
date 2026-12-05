@@ -55,6 +55,10 @@ type Bastion struct {
 	// The IdentityAgent of the bastion's own host in the user's ssh config,
 	// "" if not set
 	IdentityAgent string
+	// The IdentityFile of the bastion's own host in the user's ssh config,
+	// and its .pub file, nil if not set
+	IdentityFile *string
+	PubFile      *string
 }
 
 func (b Bastion) GetPrint() string {
