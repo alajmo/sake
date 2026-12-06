@@ -1,4 +1,4 @@
-.TH "SAKE" "1" "2026-12-05T18:03:15CET" "v0.16.0" "Sake Manual" "sake"
+.TH "SAKE" "1" "2026-12-05T22:16:40CET" "v0.16.0" "Sake Manual" "sake"
 .SH NAME
 sake - sake is a task runner for local and remote hosts
 
@@ -638,7 +638,8 @@ Below is a config file detailing all of the available options and their defaults
      remote_dir: ""
 
      # Set identity file. By default it will attempt to establish a connection using a SSH auth agent [optional]
-     # sake respects users ssh config, so you can set auth credentials in the users ssh config
+     # sake respects users ssh config, so you can set auth credentials in the users ssh config.
+     # The agent is the one IdentityAgent sets in the ssh config, like 1Password's, else SSH_AUTH_SOCK
      identity_file: ./id_rsa
 
      # Set password. Accepts either a string or a shell command [optional]

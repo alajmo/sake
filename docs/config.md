@@ -85,7 +85,8 @@ servers:
    remote_dir: ""
 
    # Set identity file. By default it will attempt to establish a connection using a SSH auth agent [optional]
-   # sake respects users ssh config, so you can set auth credentials in the users ssh config
+   # sake respects users ssh config, so you can set auth credentials in the users ssh config.
+   # The agent is the one IdentityAgent sets in the ssh config, like 1Password's, else SSH_AUTH_SOCK
    identity_file: ./id_rsa
 
    # Set password. Accepts either a string or a shell command [optional]

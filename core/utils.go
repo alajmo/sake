@@ -162,10 +162,6 @@ func DebugPrint(data any) {
 
 // Parse host, for instance : user@hostname:22
 func ParseHostName(hostname string, defaultUser string, defaultPort uint16) (string, string, uint16, error) {
-	if strings.Contains(hostname, "/") {
-		return "", "", 22, fmt.Errorf("unexpected slash in the host %s", hostname)
-	}
-
 	var user string
 	host := hostname
 	var port uint16
@@ -173,6 +169,10 @@ func ParseHostName(hostname string, defaultUser string, defaultPort uint16) (str
 	// Remove extra "ssh://" schema
 	if len(host) > 6 && host[:6] == "ssh://" {
 		host = host[6:]
+	}
+
+	if strings.Contains(host, "/") {
+		return "", "", 22, fmt.Errorf("unexpected slash in the host %s", hostname)
 	}
 
 	// Split by the last "@", since there may be an "@" in the username
@@ -202,6 +202,17 @@ func ParseHostName(hostname string, defaultUser string, defaultPort uint16) (str
 		if ipp != nil {
 			return user, ipp.String(), defaultPort, nil
 		}
+	}
+
+	// A host name with a port, like jump:2222, which isn't an IPv6 address
+	// or in brackets, like [jump]:2222
+	if getIPType(host) == 6 && strings.Count(host, ":") == 1 && !strings.HasPrefix(host, "[") {
+		at := strings.LastIndex(host, ":")
+		p, err := strconv.ParseUint(host[at+1:], 10, 16)
+		if err != nil {
+			return "", "", 22, fmt.Errorf("failed to parse %s: %w", hostname, err)
+		}
+		return user, host[:at], uint16(p), nil
 	}
 
 	// We check this when user has specified port in ip address:
@@ -247,6 +258,20 @@ func ParseHostName(hostname string, defaultUser string, defaultPort uint16) (str
 	}
 
 	return user, host, port, nil
+}
+
+// HostSets reports whether a host written as [user@]host[:port] sets its user
+// and its port, as opposed to ParseHostName's defaults
+func HostSets(hostname string) (user bool, port bool) {
+	host := strings.TrimPrefix(hostname, "ssh://")
+	if at := strings.LastIndex(host, "@"); at != -1 {
+		user = true
+		host = host[at+1:]
+	}
+	if strings.HasPrefix(host, "[") {
+		return user, strings.Contains(host, "]:")
+	}
+	return user, strings.Count(host, ":") == 1
 }
 
 func getIPType(ip string) uint {

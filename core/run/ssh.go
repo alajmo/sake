@@ -2,6 +2,8 @@ package run
 
 import (
 	"bufio"
+	"cmp"
+	"crypto/sha1"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -9,6 +11,9 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/user"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -566,23 +571,161 @@ func shellQuote(s string) string {
 	return `'` + strings.ReplaceAll(s, `'`, `'\''`) + `'`
 }
 
-// GetSSHAgentSigners returns the keys of the running ssh-agent, if any, and a
-// func that closes the connection to it. The signers sign through that
-// connection, so close it once the SSH connections are made.
-func GetSSHAgentSigners() ([]ssh.Signer, func(), error) {
-	sockPath, found := os.LookupEnv("SSH_AUTH_SOCK")
-	if !found {
-		return []ssh.Signer{}, func() {}, nil
+// jumpHosts returns the bastions as ssh's -J takes them. A bastion is given
+// by its alias, not its HostName, so ssh applies the bastion's own ssh config
+// section, like its IdentityFile and IdentityAgent.
+func jumpHosts(bastions []dao.Bastion) string {
+	jumpHosts := []string{}
+	for _, bastion := range bastions {
+		jumpHosts = append(jumpHosts, fmt.Sprintf("%s@%s:%d", bastion.User, cmp.Or(bastion.Alias, bastion.Host), bastion.Port))
+	}
+	return strings.Join(jumpHosts, ",")
+}
+
+// agentSocket returns the socket of the ssh-agent for server's IdentityAgent
+// from the ssh config, read as ssh does, or "" for no agent. Without an
+// IdentityAgent it's SSH_AUTH_SOCK.
+//
+//   - none: no agent
+//   - SSH_AUTH_SOCK: SSH_AUTH_SOCK
+//   - $VAR: the environment variable VAR, no agent if it's unset
+//   - otherwise a path, where ~ is the home directory, ${VAR} the environment
+//     variable VAR, and %d, %u, %i, %L, %l, %h, %r, %p and %% the tokens of
+//     ssh_config(5)
+func agentSocket(server dao.Server) (string, error) {
+	identityAgent := server.IdentityAgent
+	switch {
+	case identityAgent == "" || identityAgent == "SSH_AUTH_SOCK":
+		return os.Getenv("SSH_AUTH_SOCK"), nil
+	case identityAgent == "none":
+		return "", nil
+	case strings.HasPrefix(identityAgent, "$") && !strings.HasPrefix(identityAgent, "${"):
+		name := identityAgent[1:]
+		if !envName.MatchString(name) {
+			return "", fmt.Errorf("IdentityAgent %s: invalid environment variable name %q", identityAgent, name)
+		}
+		return os.Getenv(name), nil
 	}
 
-	sock, err := net.Dial("unix", sockPath)
+	path, err := expandAgentPath(identityAgent, server)
+	if err != nil {
+		return "", fmt.Errorf("IdentityAgent %s: %w", identityAgent, err)
+	}
+	return path, nil
+}
+
+// envName is a valid environment variable name
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// expandAgentPath expands ~, ${VAR} and the % tokens in an IdentityAgent path
+func expandAgentPath(identityAgent string, server dao.Server) (string, error) {
+	path := identityAgent
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		path = home + strings.TrimPrefix(path, "~")
+	}
+
+	var b strings.Builder
+	for i := 0; i < len(path); i++ {
+		switch {
+		case path[i] == '%' && i+1 < len(path):
+			i++
+			value, err := agentToken(path[i], server)
+			if err != nil {
+				return "", err
+			}
+			b.WriteString(value)
+		case path[i] == '%':
+			return "", errors.New("a % at the end")
+		case strings.HasPrefix(path[i:], "${"):
+			end := strings.IndexByte(path[i:], '}')
+			if end < 0 {
+				return "", errors.New("a ${ without }")
+			}
+			name := path[i+2 : i+end]
+			value, found := os.LookupEnv(name)
+			if !found {
+				return "", fmt.Errorf("%s is not set", name)
+			}
+			b.WriteString(value)
+			i += end
+		default:
+			b.WriteByte(path[i])
+		}
+	}
+	return b.String(), nil
+}
+
+// agentToken returns the value of the % token c in an IdentityAgent path
+func agentToken(c byte, server dao.Server) (string, error) {
+	switch c {
+	case '%':
+		return "%", nil
+	case 'd':
+		return os.UserHomeDir()
+	case 'u':
+		u, err := user.Current()
+		if err != nil {
+			return "", err
+		}
+		return u.Username, nil
+	case 'i':
+		return strconv.Itoa(os.Getuid()), nil
+	case 'l', 'L':
+		host, err := os.Hostname()
+		if err != nil {
+			return "", err
+		}
+		if c == 'L' {
+			host, _, _ = strings.Cut(host, ".")
+		}
+		return host, nil
+	case 'h':
+		return server.Host, nil
+	case 'r':
+		return server.User, nil
+	case 'p':
+		return strconv.Itoa(int(server.Port)), nil
+	case 'C':
+		// The hash of the local host name, the host, the port and the user
+		local, err := os.Hostname()
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%x", sha1.Sum([]byte(local+server.Host+strconv.Itoa(int(server.Port))+server.User))), nil
+	}
+	return "", fmt.Errorf("the token %%%c isn't supported", c)
+}
+
+// getAgentSigners returns the keys of the ssh-agent at sockPath, and a func
+// that closes the connection to it. The signers sign through that connection,
+// so close it once the SSH connections are made. Connecting and listing the
+// keys take at most timeout, if it's set, so an agent that never answers
+// doesn't hang the run.
+func getAgentSigners(sockPath string, timeout time.Duration) ([]ssh.Signer, func(), error) {
+	sock, err := net.DialTimeout("unix", sockPath, timeout)
 	if err != nil {
 		return []ssh.Signer{}, func() {}, err
 	}
 	closeSock := func() { _ = sock.Close() }
 
+	if timeout > 0 {
+		if err := sock.SetDeadline(time.Now().Add(timeout)); err != nil {
+			closeSock()
+			return nil, func() {}, err
+		}
+	}
 	s, err := agent.NewClient(sock).Signers()
 	if err != nil {
+		closeSock()
+		return nil, func() {}, err
+	}
+	// The keys sign through the connection when connecting to the servers,
+	// which has its own timeout
+	if err := sock.SetDeadline(time.Time{}); err != nil {
 		closeSock()
 		return nil, func() {}, err
 	}

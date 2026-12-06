@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alajmo/sake/core/dao"
 	"golang.org/x/sys/unix"
 )
 
@@ -278,5 +279,21 @@ func TestLocalShellQuotedPathWithSpaces(t *testing.T) {
 	}
 	if string(out) != "wrapped: hi\n" {
 		t.Errorf("printed %q, want %q", out, "wrapped: hi\n")
+	}
+}
+
+// sake ssh gives ssh sake's ssh config, so the alias of a jump host is found
+// in it, also in a file ssh doesn't read by default
+func TestSSHArgsUseSSHConfig(t *testing.T) {
+	server := dao.Server{Host: "10.0.0.5", User: "u", Port: 22, Bastions: []dao.Bastion{{User: "j", Host: "10.0.0.1", Alias: "jump1", Port: 22}}}
+	args := sshArgs(server, true, "", "/team/ssh_config")
+	if !slices.Contains(args, "-F") || args[slices.Index(args, "-F")+1] != "/team/ssh_config" {
+		t.Errorf("ssh gets %q, want -F /team/ssh_config", args)
+	}
+	if i := slices.Index(args, "-J"); i == -1 || args[i+1] != "j@jump1:22" {
+		t.Errorf("ssh gets %q, want -J j@jump1:22", args)
+	}
+	if args := sshArgs(server, true, "", ""); slices.Contains(args, "-F") {
+		t.Errorf("ssh gets %q, want no -F without an ssh config", args)
 	}
 }

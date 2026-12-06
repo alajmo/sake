@@ -18,15 +18,29 @@ import (
 )
 
 // func SSHToServer(host string, user string, port uint16, bastion string, disableVerifyHost bool, knownHostFile string) error {
-func SSHToServer(server dao.Server, disableVerifyHost bool, knownHostFile string) error {
+func SSHToServer(server dao.Server, disableVerifyHost bool, knownHostFile string, sshConfigFile string) error {
 	sshBin, err := exec.LookPath("ssh")
 	if err != nil {
 		return err
 	}
 
+	err = unix.Exec(sshBin, sshArgs(server, disableVerifyHost, knownHostFile, sshConfigFile), os.Environ())
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// sshArgs returns the arguments to ssh to connect to a server. ssh reads the
+// ssh config sake does, so a jump host given by its alias is found there.
+func sshArgs(server dao.Server, disableVerifyHost bool, knownHostFile string, sshConfigFile string) []string {
 	sshConnStr := fmt.Sprintf("%s@%s", server.User, server.Host)
 
 	args := []string{"ssh", "-t", sshConnStr, "-p", fmt.Sprintf("%d", server.Port)}
+	if sshConfigFile != "" {
+		args = append(args, "-F", sshConfigFile)
+	}
 	if disableVerifyHost {
 		args = append(args, "-o", "StrictHostKeyChecking=no")
 	} else {
@@ -39,21 +53,10 @@ func SSHToServer(server dao.Server, disableVerifyHost bool, knownHostFile string
 
 	// TODO:
 	if len(server.Bastions) > 0 {
-		jumphosts := []string{}
-		for _, bastion := range server.Bastions {
-			jumphosts = append(jumphosts, fmt.Sprintf("%s@%s:%d", bastion.User, bastion.Host, bastion.Port))
-		}
-
-		args = append(args, "-J", strings.Join(jumphosts, ","))
+		args = append(args, "-J", jumpHosts(server.Bastions))
 	}
 
-	err = unix.Exec(sshBin, args, os.Environ())
-
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return args
 }
 
 // relativePathPrefixes mark a shell argument as an explicitly relative path.
