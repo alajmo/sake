@@ -79,6 +79,25 @@ func (t *tail) String() string {
 	return strings.TrimSpace(string(t.buf))
 }
 
+// stopping holds what waits for the commands being stopped
+var stopping struct {
+	mu    sync.Mutex
+	waits []func()
+}
+
+// waitProxyCommands waits for the commands that Close is stopping, up to
+// their grace period, so one that ignores SIGTERM is killed before sake
+// exits, not left running
+func waitProxyCommands() {
+	stopping.mu.Lock()
+	waits := stopping.waits
+	stopping.waits = nil
+	stopping.mu.Unlock()
+	for _, wait := range waits {
+		wait()
+	}
+}
+
 // proxyAddr is the address of a connection made by a command
 type proxyAddr string
 
@@ -160,7 +179,10 @@ func (c *proxyConn) Close() error {
 	c.closeOnce.Do(func() {
 		_ = c.in.Close()
 		_ = c.out.Close()
-		stopProcessGroup(c.cmd, c.reaped)
+		wait := stopProcessGroup(c.cmd, c.reaped)
+		stopping.mu.Lock()
+		stopping.waits = append(stopping.waits, wait)
+		stopping.mu.Unlock()
 	})
 	return nil
 }

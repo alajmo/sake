@@ -788,6 +788,8 @@ func (run *Run) CleanupClients() {
 			}
 		}
 	}
+
+	waitProxyCommands()
 }
 
 // ParseServers resolves host, port, proxyjump in user ssh config

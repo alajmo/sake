@@ -13,10 +13,12 @@ import (
 )
 
 // proxyShell returns what runs a ProxyCommand: cmd, given the command line as
-// it is, as Go would quote the quotes in the command, which cmd doesn't read
+// it is, as Go would quote the quotes in the command, which cmd doesn't read.
+// With /S, cmd strips only the quotes around the command, so one that starts
+// with a quote keeps it.
 func proxyShell(command string) *exec.Cmd {
 	cmd := exec.Command("cmd.exe")
-	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: "cmd.exe /C " + command}
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `cmd.exe /S /C "` + command + `"`}
 	return cmd
 }
 

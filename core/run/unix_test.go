@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
 	"golang.org/x/sys/unix"
 )
@@ -295,5 +296,57 @@ func TestSSHArgsUseSSHConfig(t *testing.T) {
 	}
 	if args := sshArgs(server, true, "", ""); slices.Contains(args, "-F") {
 		t.Errorf("ssh gets %q, want no -F without an ssh config", args)
+	}
+}
+
+// ssh gets the server by its HostName, so it can't find the ProxyCommand of
+// the server's own section: sake gives it, unless a jump host is used
+func TestSSHArgsProxyCommand(t *testing.T) {
+	server := dao.Server{Host: "i-abc", User: "u", Port: 22, ProxyCommand: "nc %h %p"}
+	args := sshArgs(server, true, "", "")
+	if i := slices.Index(args, "-o"); i == -1 || !slices.Contains(args, "ProxyCommand=nc %h %p") {
+		t.Errorf("ssh gets %q, want -o ProxyCommand=nc %%h %%p", args)
+	}
+	server.Bastions = []dao.Bastion{{User: "j", Host: "10.0.0.1", Alias: "jump1", Port: 22}}
+	for _, arg := range sshArgs(server, true, "", "") {
+		if strings.HasPrefix(arg, "ProxyCommand=") {
+			t.Errorf("ssh gets %q, want no ProxyCommand with a jump host", arg)
+		}
+	}
+}
+
+// A ProxyCommand that ignores SIGTERM is killed by the end of the run, not
+// left running when sake exits
+func TestProxyCommandIgnoringSIGTERMIsKilled(t *testing.T) {
+	skipWithoutShell(t)
+	previous := killGrace.Load()
+	killGrace.Store(int64(300 * time.Millisecond))
+	t.Cleanup(func() { killGrace.Store(previous) })
+
+	identity, pub, _ := writeKey(t, "")
+	port := startSSHServer(t, pub)
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	// The helper ends on SIGTERM, but the shell, which ignores it, keeps
+	// running after, so only SIGKILL ends it
+	command := "trap '' TERM; echo $$ > " + pidFile + "; " + helperCommand("SAKE_PROXY_LINGER=1") + "; while :; do sleep 0.1; done"
+	server := dao.Server{Name: "remote", Host: "127.0.0.1", Port: port, User: "test", IdentityFile: &identity, IdentityAgent: "none", ProxyCommand: command}
+	runner := &Run{Servers: []dao.Server{server}, Task: task, Config: dao.Config{DefaultTimeout: 5, DisableVerifyHost: true}, NoPrompt: true, Canceler: NewCanceler()}
+	if _, err := runner.SetClients(task, &core.RunFlags{}, 2, make(chan Client, 2), make(chan ErrConnect, 2)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := runner.RemoteClients["remote"]; !ok {
+		t.Fatal("the server isn't reachable")
+	}
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
+
+	runner.CleanupClients()
+	// No polling: the command is gone when the cleanup returns
+	if process, _ := os.FindProcess(pid); process.Signal(syscall.Signal(0)) == nil {
+		t.Error("the ProxyCommand is still running after CleanupClients")
 	}
 }
