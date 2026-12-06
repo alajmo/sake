@@ -80,6 +80,10 @@ The command is run by your shell, with `%h` as the host, `%n` as the host as wri
 
 The server needs a `Host` entry of its own in the ssh config, like `Host myhost` above: a wildcard section like `Host i-* mi-*` alone isn't applied to a server in `sake.yaml` that has no entry of its own, as with the other settings in it.
 
+## Host Names
+
+A `host` is resolved by sake's own DNS client, and if that can't find the name, by the system's resolver through `getent ahosts` (on Linux and BSD, where `getent` exists). So names that only the system knows, like those of libvirt VMs, systemd-machined containers and mDNS (`.local`) hosts, work as they do for `ssh` and `ping`.
+
 ## Known Hosts
 
 By default a `known_hosts` file is used to verify host connections. If you wish to disable verification, set the global property `disable_verify_host` to true:

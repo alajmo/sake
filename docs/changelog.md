@@ -22,6 +22,7 @@
 
 ### Fixes
 
+- Fix host names that only the system's resolver knows, like libvirt VMs, systemd-machined containers and mDNS (`.local`) hosts, being unreachable with `lookup host1vm on 127.0.0.53:53: server misbehaving`, where `ssh` and `ping` find them. sake is built without cgo, so it resolves names itself, with the DNS servers of `/etc/resolv.conf` and not the sources of `/etc/nsswitch.conf`. When it can't find a name, it now asks `getent ahosts`, where that exists (Linux and BSD), and connects to what it finds
 - Fix an alias in a `ProxyJump` list, like `ProxyJump jump1,jump2`, being dialed as a host name: each hop gets its section's `HostName`, `User` and `Port`, where a user or port the hop sets wins, as in ssh. A bastion set in sake gets the `User` and `Port` it sets when its section has none, instead of the server's
 - Fix `sake ssh` giving `ssh` the resolved address of a jump host, which lost the host's own ssh config section, like its `IdentityFile`: it gets the host as written, and sake's ssh config with `-F`, which may not be the one `ssh` reads
 - Fix a host's own `IdentityFile` coming after the one of `Host *`, so sake used the wildcard's for a host with its own
