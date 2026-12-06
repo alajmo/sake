@@ -429,3 +429,47 @@ func TestSSHConfigMatchAllComment(t *testing.T) {
 		t.Errorf("host a has user %q, want admin from Match all", got)
 	}
 }
+
+// A host without a Host section of its own gets the settings of the wildcard
+// sections that match it from Resolve, as ssh gives them, where Host only has
+// the hosts with a section
+func TestSSHConfigResolve(t *testing.T) {
+	content := "Host *\n  User admin\n  IdentityFile ~/.ssh/corp\nHost *.lab !bad.lab\n  Port 2222\nHost app\n  HostName 10.0.0.1\n  User deploy\n"
+	config, err := parseSSHConfig(strings.NewReader(content), "config")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bare := config.Resolve("10.0.0.3")
+	if bare.User != "admin" || bare.HostName != "10.0.0.3" || !slices.Equal(bare.IdentityFiles, []string{"~/.ssh/corp"}) || bare.Port != "" {
+		t.Errorf("a host without a section is %+v, want the user admin and identity file of Host *", bare)
+	}
+	if got := config.Resolve("vm.lab"); got.Port != "2222" || got.User != "admin" {
+		t.Errorf("vm.lab is %+v, want port 2222 and user admin", got)
+	}
+	if got := config.Resolve("bad.lab"); got.Port != "" {
+		t.Errorf("bad.lab has port %q, want none", got.Port)
+	}
+	if got := config.Resolve("APP"); got.User != "deploy" || got.HostName != "10.0.0.1" {
+		t.Errorf("app is %+v, want its own section", got)
+	}
+	if got := config.Host("10.0.0.3"); got.User != "" {
+		t.Errorf("Host gives %+v for a host without a section, want none", got)
+	}
+}
+
+// A host's own IdentityFile comes before the one of Host *, as in ssh, where
+// sake uses the first
+func TestSSHConfigIdentityFileOrder(t *testing.T) {
+	content := "Host web\n  HostName 10.0.0.1\n  IdentityFile /own\n\nHost *\n  IdentityFile /wild\n"
+	config, err := parseSSHConfig(strings.NewReader(content), "config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := config.Host("web").IdentityFiles; !slices.Equal(got, []string{"/own", "/wild"}) {
+		t.Errorf("web has identity files %q, want /own before /wild", got)
+	}
+	if got := config.Resolve("other").IdentityFiles; !slices.Equal(got, []string{"/wild"}) {
+		t.Errorf("a host without a section has identity files %q, want /wild", got)
+	}
+}

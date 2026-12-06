@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -22,12 +23,38 @@ type SSHConfig struct {
 
 	// The sections that set IdentityAgent, in the file's order
 	agents []agentSection
+
+	// The wildcard sections, like Host *, in the file's order
+	wildcards []wildcardSection
+}
+
+// wildcardSection is a Host section with a wildcard or a negated pattern
+type wildcardSection struct {
+	patterns []string
+	info     hostinfo
 }
 
 // Host returns the settings of a host that has a Host section of its own,
 // and empty settings for another host
 func (c *SSHConfig) Host(name string) Endpoint {
 	return c.Hosts[strings.ToLower(name)]
+}
+
+// Resolve returns the settings of a host, like Host does, and for a host
+// without a Host section of its own, those of the wildcard sections that
+// match it, as ssh gives them, like User and IdentityFile from Host *
+func (c *SSHConfig) Resolve(name string) Endpoint {
+	if endpoint, ok := c.Hosts[strings.ToLower(name)]; ok {
+		return endpoint
+	}
+
+	var info hostinfo
+	for _, section := range c.wildcards {
+		if matchPatternList(section.patterns, name, true) {
+			info = mergeHostinfo(info, section.info)
+		}
+	}
+	return newEndpoint(name, info)
 }
 
 // IdentityAgentFor returns the IdentityAgent ssh uses for target, or "" if
@@ -61,11 +88,11 @@ func parseSSHConfig(r io.Reader, path string) (*SSHConfig, error) {
 		return nil, fmt.Errorf("failed to read config: %w", err)
 	}
 
-	endpoints, err := parseReader(bytes.NewReader(content), path, newIncludes(path))
+	endpoints, wildcards, err := parseReader(bytes.NewReader(content), path, newIncludes(path))
 	if err != nil {
 		return nil, err
 	}
-	config := &SSHConfig{Hosts: make(map[string]Endpoint)}
+	config := &SSHConfig{Hosts: make(map[string]Endpoint), wildcards: wildcards}
 	for _, e := range endpoints {
 		config.Hosts[e.Name] = *e
 	}
@@ -76,13 +103,18 @@ func parseSSHConfig(r io.Reader, path string) (*SSHConfig, error) {
 }
 
 // parseReader reads and parses the given reader.
-func parseReader(r io.Reader, cfg string, in *includes) ([]*Endpoint, error) {
+func parseReader(r io.Reader, cfg string, in *includes) ([]*Endpoint, []wildcardSection, error) {
 	infos, err := parseInternal(r, cfg, in)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	wildcards, hosts := split(infos)
+	var sections []wildcardSection
+	_ = wildcards.forEach(func(k string, v hostinfo, _ error) error {
+		sections = append(sections, wildcardSection{patterns: strings.Fields(k), info: v})
+		return nil
+	})
 
 	endpoints := make([]*Endpoint, 0, infos.length())
 	if err := hosts.forEach(func(name string, info hostinfo, err error) error {
@@ -104,25 +136,30 @@ func parseReader(r io.Reader, cfg string, in *includes) ([]*Endpoint, error) {
 			return err
 		}
 
-		endpoints = append(endpoints, &Endpoint{
-			Name:          name,
-			HostName:      firstNonEmpty(info.HostName, name),
-			Port:          info.Port,
-			User:          info.User,
-			ProxyJump:     info.ProxyJump,
-			IdentityFiles: info.IdentityFiles,
-			ForwardAgent:  StringToBool(info.ForwardAgent),
-			RequestTTY:    StringToBool(info.RequestTTY),
-			RemoteCommand: info.RemoteCommand,
-			SetEnv:        info.SetEnv,
-			SendEnv:       info.SendEnv,
-		})
+		endpoint := newEndpoint(name, info)
+		endpoints = append(endpoints, &endpoint)
 		return nil
 	}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	return endpoints, nil
+	return endpoints, sections, nil
+}
+
+func newEndpoint(name string, info hostinfo) Endpoint {
+	return Endpoint{
+		Name:          name,
+		HostName:      firstNonEmpty(info.HostName, name),
+		Port:          info.Port,
+		User:          info.User,
+		ProxyJump:     info.ProxyJump,
+		IdentityFiles: info.IdentityFiles,
+		ForwardAgent:  StringToBool(info.ForwardAgent),
+		RequestTTY:    StringToBool(info.RequestTTY),
+		RemoteCommand: info.RemoteCommand,
+		SetEnv:        info.SetEnv,
+		SendEnv:       info.SendEnv,
+	}
 }
 
 func firstNonEmpty(ss ...string) string {
@@ -418,7 +455,9 @@ func mergeHostinfo(h1 hostinfo, h2 hostinfo) hostinfo {
 		h2.ProxyJump = h1.ProxyJump
 	}
 
-	h2.IdentityFiles = append(h2.IdentityFiles, h1.IdentityFiles...)
+	// h1 comes first, as its scalars win, and ssh tries the identity files in
+	// the order it finds them
+	h2.IdentityFiles = append(slices.Clone(h1.IdentityFiles), h2.IdentityFiles...)
 	if h1.ForwardAgent != "" {
 		h2.ForwardAgent = h1.ForwardAgent
 	}
@@ -428,8 +467,8 @@ func mergeHostinfo(h1 hostinfo, h2 hostinfo) hostinfo {
 	if h1.RemoteCommand != "" {
 		h2.RemoteCommand = h1.RemoteCommand
 	}
-	h2.SendEnv = append(h2.SendEnv, h1.SendEnv...)
-	h2.SetEnv = append(h2.SetEnv, h1.SetEnv...)
+	h2.SendEnv = append(slices.Clone(h1.SendEnv), h2.SendEnv...)
+	h2.SetEnv = append(slices.Clone(h1.SetEnv), h2.SetEnv...)
 
 	return h2
 }
