@@ -292,6 +292,37 @@ var cases = []TemplateTest{
 		TestCmd:  `export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go run work-dir-missing -q -s localhost -o none`,
 		WantErr:  true,
 	},
+	// become
+	{
+		TestName: "Become root with env and remote dir",
+		TestCmd:  `export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go --no-color -c ../become.yaml run become -q`,
+		WantErr:  false,
+	},
+	{
+		TestName: "Become user and root per command",
+		TestCmd:  `export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go --no-color -c ../become.yaml run become-user -q`,
+		WantErr:  false,
+	},
+	{
+		TestName: "Become turned off for a command",
+		TestCmd:  `export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go --no-color -c ../become.yaml run become-off -q`,
+		WantErr:  false,
+	},
+	{
+		TestName: "Become ignored on a local server",
+		TestCmd:  `export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go --no-color -c ../become.yaml run become-local -q`,
+		WantErr:  false,
+	},
+	{
+		TestName: "Become with a password from the server",
+		TestCmd:  `export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go --no-color -c ../become.yaml run become-password -q`,
+		WantErr:  false,
+	},
+	{
+		TestName: "Become without the password sudo asks for",
+		TestCmd:  `export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go --no-color -c ../become.yaml run become-no-password -q`,
+		WantErr:  true,
+	},
 }
 
 func TestRunCmd(t *testing.T) {

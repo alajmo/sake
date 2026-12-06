@@ -112,6 +112,7 @@ run <task> [flags]
   -i, --identity-file string        set identity file
   -U, --user string                 set ssh user
       --password string             set ssh password
+  -K, --become-ask-pass             ask for the password of become_user, for sudo
       --known-hosts-file string     set known hosts file
   -h, --help                        help for run
 ```
@@ -182,6 +183,7 @@ exec <command> [flags]
   -i, --identity-file string        set identity file for all servers
   -U, --user string                 set ssh user
       --password string             set ssh password for all servers
+  -K, --become-ask-pass             ask for the password of become_user, for sudo
       --known-hosts-file string     set known hosts file
   -h, --help                        help for exec
 ```

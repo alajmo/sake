@@ -1,0 +1,14 @@
+Index: 50
+Name: Become root with env and remote dir
+Cmd: export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go --no-color -c ../become.yaml run become -q
+WantErr: false
+
+---
+
+172.24.2.2 | root
+172.24.2.2 | /tmp
+172.24.2.2 | it's "quoted" $HOME
+172.24.2.2 | /root
+                                                                     
+ 172.24.2.2      ok=1  unreachable=0  ignored=0  failed=0  skipped=0 
+

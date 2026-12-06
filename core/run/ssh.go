@@ -134,7 +134,7 @@ func (c *SSHClient) ConnectWith(
 }
 
 // Run runs a command remotely on c.host.
-func (c *SSHClient) Run(i int, env []string, workDir string, shell string, cmdStr string) error {
+func (c *SSHClient) Run(i int, cmd Cmd) error {
 	// TODO: What to do about these?
 	// if c.Sessions[i].running {
 	// 	return fmt.Errorf("Session already running")
@@ -149,7 +149,25 @@ func (c *SSHClient) Run(i int, env []string, workDir string, shell string, cmdSt
 	}
 
 	// Nothing writes to the command's stdin, so it gets EOF (sess.Stdin is
-	// nil) instead of waiting for input that never comes
+	// nil) instead of waiting for input that never comes. Except sudo's, when
+	// the command becomes another user: it asks for the password on it.
+	var stdin io.WriteCloser
+	become := cmd.Become
+	if become != nil {
+		b := *become
+		b.Prompt, err = newBecomePrompt()
+		if err != nil {
+			_ = sess.Close()
+			return err
+		}
+		become = &b
+
+		stdin, err = sess.StdinPipe()
+		if err != nil {
+			_ = sess.Close()
+			return err
+		}
+	}
 
 	// Wait and Close only see the session once it started, so close it here
 	// if it doesn't, or its channel stays open on the connection
@@ -159,14 +177,19 @@ func (c *SSHClient) Run(i int, env []string, workDir string, shell string, cmdSt
 		return err
 	}
 
-	c.Sessions[i].remoteStderr, err = sess.StderrPipe()
+	stderr, err := sess.StderrPipe()
 	if err != nil {
 		_ = sess.Close()
 		return err
 	}
+	if become != nil {
+		c.Sessions[i].remoteStderr = newPromptReader(stderr, become.Prompt, becomeAnswer(stdin, become))
+	} else {
+		c.Sessions[i].remoteStderr = stderr
+	}
 
 	// Start the remote command.
-	if err := sess.Start(remoteCmdString(env, workDir, shell, cmdStr)); err != nil {
+	if err := sess.Start(remoteCmdString(cmd.Env, cmd.WorkDir, cmd.Shell, cmd.Cmd, become)); err != nil {
 		_ = sess.Close()
 		return err
 	}
@@ -528,10 +551,11 @@ func AsExport(env []string) string {
 
 // remoteCmdString builds the command line run by the remote login shell:
 // changes to workDir (exiting if that fails, so the command never runs in the
-// wrong directory), exports env and runs cmd, passed to shell if one is set.
+// wrong directory), exports env and runs cmd, passed to shell if one is set. If
+// become is set, all of it runs as that user with sudo.
 // The cd comes first so task env (e.g. HOME or CDPATH) can't change where it
 // goes, and CDPATH is cleared so a relative dir isn't looked up elsewhere.
-func remoteCmdString(env []string, workDir string, shell string, cmd string) string {
+func remoteCmdString(env []string, workDir string, shell string, cmd string, become *Become) string {
 	prefix := ""
 
 	if workDir != "" {
@@ -544,11 +568,28 @@ func remoteCmdString(env []string, workDir string, shell string, cmd string) str
 		cmd = shell + " " + shellQuote(cmd)
 	}
 
-	if prefix == "" {
-		return cmd
+	if prefix != "" {
+		cmd = prefix + " " + cmd
 	}
 
-	return prefix + " " + cmd
+	if become != nil {
+		cmd = becomeCmdString(cmd, become)
+	}
+
+	return cmd
+}
+
+// becomeCmdString wraps cmd, the command line as the login shell would run it,
+// to run as become.User with sudo. sudo runs it with sh, so it all runs as that
+// user, with the env of the task and from workDir (a `~` in it is that user's
+// home). If sudo needs a password, it asks for it on its stdin (-S), with
+// become.Prompt written to stderr (-p) for the client to see, so it never
+// goes on a command line. sh then points the stdin of cmd at /dev/null, as
+// the stdin of the session is sudo's, and a command must not read a password
+// that is left on it. -H sets HOME to the user's home, and the -- ends sudo's
+// options so a user name can't be one.
+func becomeCmdString(cmd string, become *Become) string {
+	return "sudo -S -p " + shellQuote(become.Prompt) + " -u " + shellQuote(become.User) + " -H -- sh -c " + shellQuote("exec </dev/null; "+cmd)
 }
 
 // quoteRemoteDir quotes dir for the remote shell, leaving a leading `~`

@@ -32,10 +32,15 @@ type Server struct {
 	Tags         []string
 	Envs         []string
 	Shell        string
+	Become       *bool
+	BecomeUser   string
 	LocalDir     string
 	RemoteDir    string
 	IdentityFile *string
 	Password     *string
+
+	// The password of become_user for sudo, or a command that prints it
+	BecomePassword *string
 
 	// Internal
 	Group   string
@@ -92,9 +97,14 @@ type ServerYAML struct {
 	Tags         []string  `yaml:"tags"`
 	Env          yaml.Node `yaml:"env"`
 	Shell        string    `yaml:"shell"`
+	Become       *bool     `yaml:"become"`
+	BecomeUser   string    `yaml:"become_user"`
 	IdentityFile *string   `yaml:"identity_file"`
 	Password     *string   `yaml:"password"`
-	DirYAML      `yaml:",inline"`
+
+	BecomePassword *string `yaml:"become_password"`
+
+	DirYAML `yaml:",inline"`
 }
 
 func (s Server) GetValue(key string, _ int) string {
@@ -116,6 +126,10 @@ func (s Server) GetValue(key string, _ int) string {
 		return strconv.FormatBool(s.Local)
 	case "shell":
 		return s.Shell
+	case "become":
+		return becomeString(s.Become)
+	case "become_user":
+		return s.BecomeUser
 	case "local_dir", "ldir":
 		return s.LocalDir
 	case "remote_dir", "rdir":
@@ -264,6 +278,10 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 			}
 		}
 
+		if serverYAML.Local && serverYAML.Become != nil && *serverYAML.Become {
+			serverErrors[j].Errors = append(serverErrors[j].Errors, errors.New("become cannot be used on a local server"))
+		}
+
 		defaultEnvs := []string{}
 		if serverYAML.IdentityFile != nil {
 			defaultEnvs = append(defaultEnvs, fmt.Sprintf("S_IDENTITY=%s", *serverYAML.IdentityFile))
@@ -343,6 +361,8 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 				Local:        serverYAML.Local,
 				Tags:         serverYAML.Tags,
 				Shell:        serverYAML.Shell,
+				Become:       serverYAML.Become,
+				BecomeUser:   serverYAML.BecomeUser,
 				LocalDir:     localDir,
 				RemoteDir:    remoteDir,
 				Envs:         serverEnvs,
@@ -350,6 +370,8 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 				IdentityFile: identityFile,
 				PubFile:      pubKeyFile,
 				Password:     password,
+
+				BecomePassword: serverYAML.BecomePassword,
 
 				RootDir:     filepath.Dir(c.Path),
 				context:     c.Path,
@@ -387,6 +409,8 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 					Local:        serverYAML.Local,
 					Tags:         serverYAML.Tags,
 					Shell:        serverYAML.Shell,
+					Become:       serverYAML.Become,
+					BecomeUser:   serverYAML.BecomeUser,
 					LocalDir:     localDir,
 					RemoteDir:    remoteDir,
 					Envs:         serverEnvs,
@@ -394,6 +418,8 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 					IdentityFile: identityFile,
 					PubFile:      pubKeyFile,
 					Password:     password,
+
+					BecomePassword: serverYAML.BecomePassword,
 
 					RootDir:     filepath.Dir(c.Path),
 					context:     c.Path,
@@ -437,6 +463,8 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 					Local:        serverYAML.Local,
 					Tags:         serverYAML.Tags,
 					Shell:        serverYAML.Shell,
+					Become:       serverYAML.Become,
+					BecomeUser:   serverYAML.BecomeUser,
 					LocalDir:     localDir,
 					RemoteDir:    remoteDir,
 					Envs:         serverEnvs,
@@ -444,6 +472,8 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 					IdentityFile: identityFile,
 					PubFile:      pubKeyFile,
 					Password:     password,
+
+					BecomePassword: serverYAML.BecomePassword,
 
 					RootDir:     filepath.Dir(c.Path),
 					context:     c.Path,
@@ -465,6 +495,8 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 				Local:        serverYAML.Local,
 				Tags:         serverYAML.Tags,
 				Shell:        serverYAML.Shell,
+				Become:       serverYAML.Become,
+				BecomeUser:   serverYAML.BecomeUser,
 				LocalDir:     localDir,
 				RemoteDir:    remoteDir,
 				Envs:         serverEnvs,
@@ -472,6 +504,8 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 				IdentityFile: identityFile,
 				PubFile:      pubKeyFile,
 				Password:     password,
+
+				BecomePassword: serverYAML.BecomePassword,
 
 				RootDir:     filepath.Dir(c.Path),
 				context:     c.Path,
@@ -1016,12 +1050,16 @@ func CreateInventoryServers(inputHost string, i int, server Server, userArgs []s
 		Local:        server.Local,
 		Tags:         server.Tags,
 		Shell:        server.Shell,
+		Become:       server.Become,
+		BecomeUser:   server.BecomeUser,
 		LocalDir:     server.LocalDir,
 		RemoteDir:    server.RemoteDir,
 		Envs:         serverEnvs,
 		IdentityFile: server.IdentityFile,
 		PubFile:      server.PubFile,
 		Password:     server.Password,
+
+		BecomePassword: server.BecomePassword,
 
 		RootDir:     server.RootDir,
 		context:     server.context,

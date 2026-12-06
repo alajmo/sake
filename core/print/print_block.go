@@ -54,6 +54,8 @@ func PrintServerBlocks(servers []dao.Server) {
 
 		output += printBoolField("local", server.Local, false)
 		output += printStringField("shell", server.Shell, false)
+		output += printStringField("become", server.GetValue("become", 0), false)
+		output += printStringField("become_user", server.BecomeUser, false)
 		output += printStringField("local_dir", server.LocalDir, false)
 		output += printStringField("remote_dir", server.RemoteDir, false)
 		output += printSliceField("tags", server.Tags, false)
@@ -92,6 +94,8 @@ func PrintTaskBlock(tasks []dao.Task) {
 		output += printStringField("desc", task.Desc, false)
 		output += printStringField("theme", task.Theme.Name, false)
 		output += printStringField("shell", task.Shell, false)
+		output += printStringField("become", task.GetValue("become", 0), false)
+		output += printStringField("become_user", task.BecomeUser, false)
 		output += printStringField("local_dir", task.LocalDir, false)
 		output += printStringField("remote_dir", task.RemoteDir, false)
 		output += printBoolField("local", task.Local, false)

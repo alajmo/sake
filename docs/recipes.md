@@ -244,6 +244,79 @@ tasks:
         shell: bash # 1
 ```
 
+## Run Commands as Another User
+
+Set `become: true` to run commands on a server as another user with `sudo`, like `become` in Ansible. The user is `become_user`, which defaults to `root`.
+
+`become` and `become_user` can be set in the global scope, the server section or the task section (nested tasks/commands included). `become` and `become_user` are resolved separately, and the first one that's set takes precedence, in the same order as [shell](#change-shell). So a command can turn off `become` of its server with `become: false`, or only change the user.
+
+If `sudo` asks for a password, see [Give `sudo` a Password](#give-sudo-a-password). Without one, the user running the task on the server needs `sudo` without a password for the user it becomes, a `NOPASSWD` rule:
+
+```
+# /etc/sudoers.d/sake
+deploy ALL=(ALL) NOPASSWD: ALL
+```
+
+```yaml
+servers:
+  web:
+    host: 192.168.0.10
+    user: deploy
+    become: true # run as root
+
+tasks:
+  update:
+    cmd: apt-get update -y
+
+  who:
+    become_user: www-data # run as www-data
+    cmd: id -un
+
+  who-am-i:
+    become: false # run as deploy
+    cmd: id -un
+```
+
+- The command runs as `sudo -S -p <prompt> -u <user> -H -- sh -c '<cmd>'`, with the `env` variables and the `remote_dir` inside the script, so they are the user's and `~` in `remote_dir` is the home directory of the user that is become. `-H` sets `HOME` to that user's home directory. `shell` still runs the command, inside `sh -c`. The `stdin` of the command is `/dev/null`
+- If `sudo` asks for a password and there is none, the command fails with `sake: sudo needs a password for <user>, set become_password or become_ask_pass, or allow sudo without one (NOPASSWD)`
+- `sudo` has to work without a terminal: a sudoers `Defaults requiretty` makes it fail, as `sake` doesn't ask the server for one
+- `become` doesn't apply to local servers, `local` tasks or `tty` tasks, which run on your machine. It is an error to set `become: true` on one of them, but a `become: true` from a broader scope is ignored for them, so you can set it globally
+- `su` needs a terminal, so run it as an interactive `tty: true` task instead
+
+## Give `sudo` a Password
+
+If `sudo` asks for a password for [become](#run-commands-as-another-user), set it with `become_password`, in the config or in a server (the server's comes first), or ask for it when running with `--become-ask-pass` (`-K`) or `become_ask_pass: true`. It's the password of the user that connects to the server, as `sudo` asks for that.
+
+Like `password` of a server, `become_password` is either a string or a `$(command)`, which `sake` evaluates on your machine, once, before the commands run:
+
+```yaml
+become: true
+become_password: $(pass show servers/sudo)
+
+servers:
+  web:
+    host: 192.168.0.10
+    become_password: $(echo $WEB_SUDO_PASSWORD) # only for this server
+```
+
+```bash
+# Ask for it once, on the terminal, for all servers
+sake run update --become-ask-pass
+```
+
+The order of precedence is as follows (first takes precedence):
+
+1. `--become-ask-pass`, as it's on the command line
+2. server `become_password`
+3. `become_ask_pass`
+4. global `become_password`
+
+- `sake` only evaluates a `become_password` or asks if a command becomes another user on a server, and asks once for all servers
+- `become_ask_pass` doesn't ask for a server with a `become_password` of its own, but `--become-ask-pass` does
+- The password is never in a command line. `sudo` is told to write a prompt, which `sake` doesn't show, to its `stderr`, and the password is written to the `stdin` of the session only when `sudo` has written it, so a `NOPASSWD` rule never gets it. A command can't read it, as its `stdin` is `/dev/null`
+- If it's wrong, `sudo` fails with `sudo: 1 incorrect password attempt`, and `sake` doesn't send it again
+- The TUI can't ask for a password, as it owns the terminal, but it uses `become_password`. A command that needs one and has none fails with a message that says so
+
 ## Change Default Behavior of `sake`
 
 `sake` comes with default definitions for `specs`, `targets` and `themes` (see [config reference](config) for their default values). This means when you run `sake list servers` or `sake run <task>` without specifying any spec/target/theme on the command line or in the config, it will use the default definition for those primitives.

@@ -523,7 +523,7 @@ func TestRunClosesSessionThatFailsToStart(t *testing.T) {
 	client := &SSHClient{conn: conn, Sessions: make([]SSHSession, 3)}
 
 	for i := range client.Sessions {
-		if err := client.Run(i, nil, "", "", "true"); err == nil {
+		if err := client.Run(i, Cmd{Shell: "", Cmd: "true"}); err == nil {
 			t.Fatal("a refused command started")
 		}
 	}

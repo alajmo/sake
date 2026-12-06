@@ -76,6 +76,9 @@ type RunFlags struct {
 	User         string
 	Password     string
 
+	// Ask for the password of become_user, once, for all servers
+	BecomeAskPass bool
+
 	// Spec
 	Spec              string
 	AnyErrorsFatal    bool
