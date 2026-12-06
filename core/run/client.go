@@ -40,6 +40,9 @@ type Become struct {
 	// Prompt is the prompt that sudo writes to stderr, so the client knows when
 	// to answer. The client sets it for each command.
 	Prompt string
+	// CantAsk is set when the password was to be asked for, but the client
+	// can't (the TUI), so the failure says that instead of what to set.
+	CantAsk bool
 }
 
 type ErrConnect struct {

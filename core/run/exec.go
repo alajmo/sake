@@ -62,6 +62,10 @@ type Run struct {
 	// The password sudo asks for, of the servers that have one, by server name,
 	// set by ResolveBecomePasswords
 	becomePasswords map[string]string
+
+	// The servers a password was to be asked for, but couldn't be, as the TUI
+	// owns the terminal
+	becomeCantAsk map[string]bool
 }
 
 type startError struct {
@@ -1476,15 +1480,16 @@ func (run *Run) cmdBecome(cmd *dao.TaskCmd, task *dao.Task, server *dao.Server) 
 		return nil
 	}
 
-	return &Become{User: user, Password: run.becomePasswords[server.Name]}
+	return &Become{User: user, Password: run.becomePasswords[server.Name], CantAsk: run.becomeCantAsk[server.Name]}
 }
 
 // ResolveBecomePasswords finds the password sudo asks for, for each server a
-// command of the task becomes another user on: the server's become_password,
-// else the one asked for with --become-ask-pass or become_ask_pass, else the
-// become_password of the config. A become_password that's a `$(command)` is
-// evaluated, once. The password is asked for once, on the terminal, if some
-// server has none of its own, and not at all if no command becomes another user.
+// command of the task becomes another user on: the one asked for with
+// --become-ask-pass, else the server's become_password, else the one asked for
+// with become_ask_pass, else the become_password of the config. A
+// become_password that's a `$(command)` is evaluated, once. The password is
+// asked for once, on the terminal, and not at all if no command becomes another
+// user, or if every server has a password that isn't asked for.
 func (run *Run) ResolveBecomePasswords(runFlags *core.RunFlags) error {
 	var needy []dao.Server
 	for _, server := range run.Servers {
@@ -1519,49 +1524,50 @@ func (run *Run) ResolveBecomePasswords(runFlags *core.RunFlags) error {
 	}
 
 	passwords := map[string]string{}
+	cantAsk := map[string]bool{}
 	asked, haveAsked := "", false
+	ask := func(server string) error {
+		if run.NoPrompt {
+			cantAsk[server] = true
+			return nil
+		}
+		if !haveAsked {
+			pw, err := askBecomePassword()
+			if err != nil {
+				return err
+			}
+			asked, haveAsked = pw, true
+		}
+		passwords[server] = asked
+		return nil
+	}
+
 	for _, server := range needy {
-		if server.BecomePassword != nil {
-			pw, err := evaluate(*server.BecomePassword)
-			if err != nil {
-				return err
-			}
-			passwords[server.Name] = pw
-			continue
+		var err error
+		switch {
+		case runFlags.BecomeAskPass:
+			// Asked for on the command line, so it beats the config
+			err = ask(server.Name)
+		case server.BecomePassword != nil:
+			passwords[server.Name], err = evaluate(*server.BecomePassword)
+		case run.Config.BecomeAskPass:
+			err = ask(server.Name)
+		case run.Config.BecomePassword != nil:
+			passwords[server.Name], err = evaluate(*run.Config.BecomePassword)
 		}
-
-		if runFlags.BecomeAskPass || run.Config.BecomeAskPass {
-			if !haveAsked {
-				pw, err := askBecomePassword(run.NoPrompt)
-				if err != nil {
-					return err
-				}
-				asked, haveAsked = pw, true
-			}
-			passwords[server.Name] = asked
-			continue
-		}
-
-		if run.Config.BecomePassword != nil {
-			pw, err := evaluate(*run.Config.BecomePassword)
-			if err != nil {
-				return err
-			}
-			passwords[server.Name] = pw
+		if err != nil {
+			return err
 		}
 	}
 
 	run.becomePasswords = passwords
+	run.becomeCantAsk = cantAsk
 	return nil
 }
 
 // askBecomePassword asks for the password of the user to become, on the
-// terminal. With noPrompt, for the TUI that owns the terminal, it asks for
-// nothing, and a command that needs a password fails with a message.
-func askBecomePassword(noPrompt bool) (string, error) {
-	if noPrompt {
-		return "", nil
-	}
+// terminal
+func askBecomePassword() (string, error) {
 	if !term.IsTerminal(int(syscall.Stdin)) {
 		return "", errors.New("become_ask_pass and --become-ask-pass need a terminal to ask for the password on")
 	}

@@ -47,7 +47,7 @@ become_user: root
 become_password: $(pass show sudo)
 
 # Ask for the password for sudo when running, once for all servers
-# without a become_password of their own, like --become-ask-pass [optional]
+# without a become_password of their own. --become-ask-pass asks for all of them [optional]
 become_ask_pass: false
 
 # List of Servers

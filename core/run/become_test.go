@@ -81,6 +81,11 @@ func TestBecomeAnswer(t *testing.T) {
 	}
 	// No password
 	stdin = &closeBuffer{}
+	answer = becomeAnswer(stdin, &Become{User: "deploy", CantAsk: true})
+	if got := answer(1); !strings.Contains(got, "can't ask for it here") || strings.Contains(got, "become_ask_pass") {
+		t.Errorf("can't ask: %q", got)
+	}
+	stdin = &closeBuffer{}
 	answer = becomeAnswer(stdin, &Become{User: "deploy"})
 	if got := answer(1); !strings.Contains(got, "needs a password for deploy") || stdin.Len() != 0 || !stdin.closed {
 		t.Errorf("no password: %q, stdin %q, closed %v", got, stdin.String(), stdin.closed)

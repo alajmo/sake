@@ -300,20 +300,22 @@ servers:
 ```
 
 ```bash
-# Ask for it once, on the terminal, for all servers that don't have one
+# Ask for it once, on the terminal, for all servers
 sake run update --become-ask-pass
 ```
 
 The order of precedence is as follows (first takes precedence):
 
-1. server `become_password`
-2. `--become-ask-pass` or `become_ask_pass`
-3. global `become_password`
+1. `--become-ask-pass`, as it's on the command line
+2. server `become_password`
+3. `become_ask_pass`
+4. global `become_password`
 
-- `sake` only evaluates a `become_password` or asks if a command becomes another user on a server, and only asks if such a server has no `become_password` of its own
+- `sake` only evaluates a `become_password` or asks if a command becomes another user on a server, and asks once for all servers
+- `become_ask_pass` doesn't ask for a server with a `become_password` of its own, but `--become-ask-pass` does
 - The password is never in a command line. `sudo` is told to write a prompt, which `sake` doesn't show, to its `stderr`, and the password is written to the `stdin` of the session only when `sudo` has written it, so a `NOPASSWD` rule never gets it. A command can't read it, as its `stdin` is `/dev/null`
 - If it's wrong, `sudo` fails with `sudo: 1 incorrect password attempt`, and `sake` doesn't send it again
-- The TUI can't ask for a password, as it owns the terminal, but it uses `become_password`
+- The TUI can't ask for a password, as it owns the terminal, but it uses `become_password`. A command that needs one and has none fails with a message that says so
 
 ## Change Default Behavior of `sake`
 

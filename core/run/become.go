@@ -148,6 +148,9 @@ func becomeAnswer(stdin io.WriteCloser, become *Become) func(n int) string {
 		case become.Password != "":
 			_ = stdin.Close()
 			return fmt.Sprintf("sake: sudo didn't accept the password for %s\n", become.User)
+		case become.CantAsk:
+			_ = stdin.Close()
+			return fmt.Sprintf("sake: sudo needs a password for %s, and sake can't ask for it here, set become_password or allow sudo without one (NOPASSWD)\n", become.User)
 		default:
 			_ = stdin.Close()
 			return fmt.Sprintf("sake: sudo needs a password for %s, set become_password or become_ask_pass, or allow sudo without one (NOPASSWD)\n", become.User)

@@ -212,10 +212,17 @@ func TestResolveBecomePasswords(t *testing.T) {
 	})
 
 	t.Run("ask", func(t *testing.T) {
-		// A server's own password isn't asked for, so only the others need a terminal
-		own := &Run{Servers: servers[:1], Task: task}
-		if err := own.ResolveBecomePasswords(&core.RunFlags{BecomeAskPass: true}); err != nil {
-			t.Errorf("own: %v", err)
+		// become_ask_pass of the config comes after a server's own password, so
+		// that's not asked for
+		own := &Run{Servers: servers[:1], Task: task, Config: dao.Config{BecomeAskPass: true}}
+		if err := own.ResolveBecomePasswords(&core.RunFlags{}); err != nil || own.becomePasswords["own"] != "own-pw" {
+			t.Errorf("own: %v, %v", own.becomePasswords, err)
+		}
+
+		// --become-ask-pass comes before it: it's on the command line
+		own = &Run{Servers: servers[:1], Task: task}
+		if err := own.ResolveBecomePasswords(&core.RunFlags{BecomeAskPass: true}); err == nil || !strings.Contains(err.Error(), "terminal") {
+			t.Errorf("own with the flag: %v", err)
 		}
 
 		// No terminal in tests
@@ -232,6 +239,10 @@ func TestResolveBecomePasswords(t *testing.T) {
 		run = &Run{Servers: servers[2:3], Task: task, NoPrompt: true}
 		if err := run.ResolveBecomePasswords(&core.RunFlags{BecomeAskPass: true}); err != nil || run.becomePasswords["plain"] != "" {
 			t.Errorf("no prompt: %v, %v", run.becomePasswords, err)
+		}
+		// and the command says so, instead of telling to set what is set
+		if b := run.cmdBecome(&task.Tasks[0], task, &servers[2]); b == nil || !b.CantAsk {
+			t.Errorf("no prompt: %v", b)
 		}
 	})
 }
