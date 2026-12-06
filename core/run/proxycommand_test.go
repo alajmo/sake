@@ -313,3 +313,23 @@ func TestProxyCommandStoppedIsntBlamed(t *testing.T) {
 		t.Errorf("unreachable servers are %+v, want remote, with the unknown host and no exit status", unreachable)
 	}
 }
+
+// A command that ended before sake wrote to it is why the connection failed,
+// with its exit status, also when the write fails with a broken pipe before
+// anything is read
+func TestProxyCommandExitStatusAfterBrokenPipe(t *testing.T) {
+	skipWithoutShell(t)
+	conn, err := startProxyCommand("echo gone >&2; exit 3", "host:22")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	<-conn.reaped
+	if _, err := conn.Write([]byte("SSH-2.0-test\r\n")); err == nil {
+		t.Fatal("writing to a command that ended succeeded")
+	}
+	got := conn.explain(errors.New("ssh: handshake failed")).Error()
+	if !strings.Contains(got, "status 3") || !strings.Contains(got, "gone") {
+		t.Errorf("explain = %q, want the exit status 3 and what it wrote", got)
+	}
+}

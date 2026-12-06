@@ -246,7 +246,7 @@ func (c *SSHClient) transportCloser() func() {
 // dialSSH connects to addr like ssh.Dial, with config.Timeout also limiting
 // the SSH handshake
 func dialSSH(network, addr string, config *ssh.ClientConfig) (*ssh.Client, error) {
-	conn, err := net.DialTimeout(network, addr, config.Timeout)
+	conn, err := dialHost(context.Background(), &net.Dialer{Timeout: config.Timeout}, network, addr)
 	if err != nil {
 		return nil, err
 	}

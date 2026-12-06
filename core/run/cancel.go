@@ -108,7 +108,7 @@ func (c *Canceler) dialSSH() SSHDialFunc {
 	}
 	return func(network, addr string, config *ssh.ClientConfig) (*ssh.Client, error) {
 		dialer := net.Dialer{Timeout: config.Timeout}
-		conn, err := dialer.DialContext(c.ctx, network, addr)
+		conn, err := dialHost(c.ctx, &dialer, network, addr)
 		if err != nil {
 			return nil, err
 		}

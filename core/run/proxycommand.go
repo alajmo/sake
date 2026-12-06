@@ -116,8 +116,9 @@ type proxyConn struct {
 
 	reaped  chan struct{} // closed when the command has ended
 	waitErr error         // why, set before reaped is closed
-	// Whether its output ended by itself, before Close stopped it
-	sawEOF atomic.Bool
+	// Whether the command ended by itself, before Close stopped it: its output
+	// ended or its input is closed
+	endedBySelf atomic.Bool
 
 	closeOnce sync.Once
 }
@@ -167,11 +168,20 @@ func startProxyCommand(command, addr string) (*proxyConn, error) {
 func (c *proxyConn) Read(p []byte) (int, error) {
 	n, err := c.out.Read(p)
 	if err == io.EOF {
-		c.sawEOF.Store(true)
+		c.endedBySelf.Store(true)
 	}
 	return n, err
 }
-func (c *proxyConn) Write(p []byte) (int, error) { return c.in.Write(p) }
+
+func (c *proxyConn) Write(p []byte) (int, error) {
+	n, err := c.in.Write(p)
+	// A command that ended before the write has a broken pipe, which comes
+	// before a read sees its output end. After Close the file is closed.
+	if err != nil && !errors.Is(err, os.ErrClosed) {
+		c.endedBySelf.Store(true)
+	}
+	return n, err
+}
 
 // Close ends the command and the processes it started. It doesn't wait for
 // them, as it's also what aborts a connection that stalled.
@@ -205,9 +215,9 @@ func (c *proxyConn) explain(err error) error {
 	var exitErr *exec.ExitError
 	select {
 	case <-c.reaped:
-		// Only a command whose output ended by itself failed: one that was
-		// stopped may have exited with a status for it
-		if c.sawEOF.Load() && errors.As(c.waitErr, &exitErr) && exitErr.ExitCode() > 0 {
+		// Only a command that ended by itself failed: one that was stopped may
+		// have exited with a status for it
+		if c.endedBySelf.Load() && errors.As(c.waitErr, &exitErr) && exitErr.ExitCode() > 0 {
 			reason += fmt.Sprintf("; ProxyCommand exited with status %d", exitErr.ExitCode())
 		}
 	default:
