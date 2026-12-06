@@ -33,6 +33,13 @@ type Cmd struct {
 // Become is the user to run a command as
 type Become struct {
 	User string
+	// Password is the password sudo asks for, "" if there's none. It is only
+	// written to the standard input of the session, in answer to the prompt of
+	// sudo.
+	Password string
+	// Prompt is the prompt that sudo writes to stderr, so the client knows when
+	// to answer. The client sets it for each command.
+	Prompt string
 }
 
 type ErrConnect struct {

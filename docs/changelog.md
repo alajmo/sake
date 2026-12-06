@@ -4,7 +4,8 @@
 
 ### Features
 
-- `become: true` and `become_user: <user>` (default `root`) run commands on a server as another user with `sudo`, in the config, a server, a task and a command, like `become` in Ansible. A command runs as `sudo -n -u <user> -H -- sh -c '<cmd>'`, with its env and `remote_dir` inside, so it needs `sudo` without a password (`NOPASSWD`). `become` and `become_user` are resolved separately in the order of `shell`: the command, the task, the server, then the config. It is ignored for local servers, local tasks and tty tasks, and an error to set `become: true` on one of them
+- `become: true` and `become_user: <user>` (default `root`) run commands on a server as another user with `sudo`, in the config, a server, a task and a command, like `become` in Ansible. A command runs as `sudo -S -p <prompt> -u <user> -H -- sh -c '<cmd>'`, with its env and `remote_dir` inside. `become` and `become_user` are resolved separately in the order of `shell`: the command, the task, the server, then the config. It is ignored for local servers, local tasks and tty tasks, and an error to set `become: true` on one of them
+- `become_password` in the config and in a server, a string or a `$(command)` like `password`, and `become_ask_pass: true` or `--become-ask-pass` (`-K`) on `sake run` and `sake exec`, give `sudo` a password for `become`. `sudo` is run with `-S` and a prompt that `sake` waits for, so the password is written to its standard input, never in a command line, and only if `sudo` asks for it. The password is asked for once, before the commands run, and a command can't read it, as the command's standard input is `/dev/null`. Without a password, `sudo` that asks for one fails with a message that says so
 
 ## 0.18.0
 

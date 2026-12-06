@@ -313,6 +313,16 @@ var cases = []TemplateTest{
 		TestCmd:  `export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go -c ../become.yaml run become-local -q`,
 		WantErr:  false,
 	},
+	{
+		TestName: "Become with a password from the server",
+		TestCmd:  `export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go -c ../become.yaml run become-password -q`,
+		WantErr:  false,
+	},
+	{
+		TestName: "Become without the password sudo asks for",
+		TestCmd:  `export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go -c ../become.yaml run become-no-password -q`,
+		WantErr:  true,
+	},
 }
 
 func TestRunCmd(t *testing.T) {

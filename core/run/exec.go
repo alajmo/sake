@@ -15,9 +15,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/term"
 
 	"github.com/jedib0t/go-pretty/v6/text"
 
@@ -56,6 +58,10 @@ type Run struct {
 	// Canceler cancels the run from another goroutine, with OwnProcessGroups
 	// [optional]
 	Canceler *Canceler
+
+	// The password sudo asks for, of the servers that have one, by server name,
+	// set by ResolveBecomePasswords
+	becomePasswords map[string]string
 }
 
 type startError struct {
@@ -159,6 +165,15 @@ func (run *Run) RunTask(
 		}
 
 		return &core.ExecError{Err: errors.New("parse Error"), ExitCode: 4}
+	}
+
+	// Before anything is printed, and the connections that can ask for input.
+	// A dry run runs nothing, so it needs no password.
+	if !runFlags.DryRun {
+		err = run.ResolveBecomePasswords(runFlags)
+		if err != nil {
+			return err
+		}
 	}
 
 	// Remote + Local clients
@@ -1444,8 +1459,8 @@ const (
 // cmdBecome returns who a command runs as, nil to run it as the user the
 // server is connected as. The command's own setting comes before the task's,
 // then the server's, then the config's. A command that runs on the machine
-// sake runs on, locally or with a tty, never becomes another user: sudo
-// would need a password there, which sake can't give it.
+// sake runs on, locally or with a tty, never becomes another user, as sudo is
+// for the commands run over ssh.
 func (run *Run) cmdBecome(cmd *dao.TaskCmd, task *dao.Task, server *dao.Server) *Become {
 	if cmd.Local || server.Local || cmd.TTY {
 		return nil
@@ -1461,5 +1476,102 @@ func (run *Run) cmdBecome(cmd *dao.TaskCmd, task *dao.Task, server *dao.Server) 
 		return nil
 	}
 
-	return &Become{User: user}
+	return &Become{User: user, Password: run.becomePasswords[server.Name]}
+}
+
+// ResolveBecomePasswords finds the password sudo asks for, for each server a
+// command of the task becomes another user on: the server's become_password,
+// else the one asked for with --become-ask-pass or become_ask_pass, else the
+// become_password of the config. A become_password that's a `$(command)` is
+// evaluated, once. The password is asked for once, on the terminal, if some
+// server has none of its own, and not at all if no command becomes another user.
+func (run *Run) ResolveBecomePasswords(runFlags *core.RunFlags) error {
+	var needy []dao.Server
+	for _, server := range run.Servers {
+		for j := range run.Task.Tasks {
+			if run.cmdBecome(&run.Task.Tasks[j], run.Task, &server) != nil {
+				needy = append(needy, server)
+				break
+			}
+		}
+	}
+	if len(needy) == 0 {
+		return nil
+	}
+
+	ctx := context.Background()
+	if run.Canceler != nil {
+		ctx = run.Canceler.Context()
+	}
+
+	// Evaluated once each, as a command like `pass show` may ask for input too
+	evaluated := map[string]string{}
+	evaluate := func(raw string) (string, error) {
+		if pw, ok := evaluated[raw]; ok {
+			return pw, nil
+		}
+		pw, err := dao.EvaluatePasswordContext(ctx, raw)
+		if err != nil {
+			return "", err
+		}
+		evaluated[raw] = pw
+		return pw, nil
+	}
+
+	passwords := map[string]string{}
+	asked, haveAsked := "", false
+	for _, server := range needy {
+		if server.BecomePassword != nil {
+			pw, err := evaluate(*server.BecomePassword)
+			if err != nil {
+				return err
+			}
+			passwords[server.Name] = pw
+			continue
+		}
+
+		if runFlags.BecomeAskPass || run.Config.BecomeAskPass {
+			if !haveAsked {
+				pw, err := askBecomePassword(run.NoPrompt)
+				if err != nil {
+					return err
+				}
+				asked, haveAsked = pw, true
+			}
+			passwords[server.Name] = asked
+			continue
+		}
+
+		if run.Config.BecomePassword != nil {
+			pw, err := evaluate(*run.Config.BecomePassword)
+			if err != nil {
+				return err
+			}
+			passwords[server.Name] = pw
+		}
+	}
+
+	run.becomePasswords = passwords
+	return nil
+}
+
+// askBecomePassword asks for the password of the user to become, on the
+// terminal. With noPrompt, for the TUI that owns the terminal, it asks for
+// nothing, and a command that needs a password fails with a message.
+func askBecomePassword(noPrompt bool) (string, error) {
+	if noPrompt {
+		return "", nil
+	}
+	if !term.IsTerminal(int(syscall.Stdin)) {
+		return "", errors.New("become_ask_pass and --become-ask-pass need a terminal to ask for the password on")
+	}
+
+	fmt.Fprint(os.Stderr, "BECOME password: ")
+	pw, err := term.ReadPassword(int(syscall.Stdin))
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return "", err
+	}
+
+	return string(pw), nil
 }

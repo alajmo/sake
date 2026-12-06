@@ -35,6 +35,8 @@ type ConfigResources struct {
 	Shell             string
 	Become            *bool
 	BecomeUser        string
+	BecomePassword    *string
+	BecomeAskPass     *bool
 	Imports           []Import
 	Themes            []Theme
 	Specs             []Spec
@@ -259,6 +261,8 @@ func (c *ConfigYAML) parseConfig() (Config, error) {
 
 	config.Become = cr.Become
 	config.BecomeUser = cr.BecomeUser
+	config.BecomePassword = cr.BecomePassword
+	config.BecomeAskPass = cr.BecomeAskPass != nil && *cr.BecomeAskPass
 
 	if cr.KnownHostsFile == nil {
 		home, ok := homeDir()
@@ -384,6 +388,14 @@ func (c *ConfigYAML) loadResources(cr *ConfigResources) {
 
 	if c.BecomeUser != "" {
 		cr.BecomeUser = c.BecomeUser
+	}
+
+	if c.BecomePassword != nil {
+		cr.BecomePassword = c.BecomePassword
+	}
+
+	if c.BecomeAskPass != nil {
+		cr.BecomeAskPass = c.BecomeAskPass
 	}
 
 	if c.DefaultTimeout != nil {

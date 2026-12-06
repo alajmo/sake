@@ -260,6 +260,7 @@ before the command gets executed in each directory.`,
 	cmd.Flags().StringVarP(&runFlags.IdentityFile, "identity-file", "i", "", "set identity file for all servers")
 	cmd.Flags().StringVarP(&runFlags.User, "user", "U", "", "set ssh user")
 	cmd.Flags().StringVar(&runFlags.Password, "password", "", "set ssh password for all servers")
+	cmd.Flags().BoolVarP(&runFlags.BecomeAskPass, "become-ask-pass", "K", false, "ask for the password of become_user, for sudo")
 	cmd.Flags().StringVar(&runFlags.KnownHostsFile, "known-hosts-file", "", "set known hosts file")
 
 	return &cmd

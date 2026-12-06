@@ -250,7 +250,7 @@ Set `become: true` to run commands on a server as another user with `sudo`, like
 
 `become` and `become_user` can be set in the global scope, the server section or the task section (nested tasks/commands included). `become` and `become_user` are resolved separately, and the first one that's set takes precedence, in the same order as [shell](#change-shell). So a command can turn off `become` of its server with `become: false`, or only change the user.
 
-The user running the task on the server needs `sudo` without a password for the user it becomes, a `NOPASSWD` rule:
+If `sudo` asks for a password, see [Give `sudo` a Password](#give-sudo-a-password). Without one, the user running the task on the server needs `sudo` without a password for the user it becomes, a `NOPASSWD` rule:
 
 ```
 # /etc/sudoers.d/sake
@@ -277,10 +277,43 @@ tasks:
     cmd: id -un
 ```
 
-- The command runs as `sudo -n -u <user> -H -- sh -c '<cmd>'`, with the `env` variables and the `remote_dir` inside the script, so they are the user's and `~` in `remote_dir` is the home directory of the user that is become. `-H` sets `HOME` to that user's home directory. `shell` still runs the command, inside `sh -c`
-- With no passwordless `sudo`, the command fails with sudo's error `sudo: a password is required`
+- The command runs as `sudo -S -p <prompt> -u <user> -H -- sh -c '<cmd>'`, with the `env` variables and the `remote_dir` inside the script, so they are the user's and `~` in `remote_dir` is the home directory of the user that is become. `-H` sets `HOME` to that user's home directory. `shell` still runs the command, inside `sh -c`. The `stdin` of the command is `/dev/null`
+- If `sudo` asks for a password and there is none, the command fails with `sake: sudo needs a password for <user>, set become_password or become_ask_pass, or allow sudo without one (NOPASSWD)`
+- `sudo` has to work without a terminal: a sudoers `Defaults requiretty` makes it fail, as `sake` doesn't ask the server for one
 - `become` doesn't apply to local servers, `local` tasks or `tty` tasks, which run on your machine. It is an error to set `become: true` on one of them, but a `become: true` from a broader scope is ignored for them, so you can set it globally
 - `su` needs a terminal, so run it as an interactive `tty: true` task instead
+
+## Give `sudo` a Password
+
+If `sudo` asks for a password for [become](#run-commands-as-another-user), set it with `become_password`, in the config or in a server (the server's comes first), or ask for it when running with `--become-ask-pass` (`-K`) or `become_ask_pass: true`. It's the password of the user that connects to the server, as `sudo` asks for that.
+
+Like `password` of a server, `become_password` is either a string or a `$(command)`, which `sake` evaluates on your machine, once, before the commands run:
+
+```yaml
+become: true
+become_password: $(pass show servers/sudo)
+
+servers:
+  web:
+    host: 192.168.0.10
+    become_password: $(echo $WEB_SUDO_PASSWORD) # only for this server
+```
+
+```bash
+# Ask for it once, on the terminal, for all servers that don't have one
+sake run update --become-ask-pass
+```
+
+The order of precedence is as follows (first takes precedence):
+
+1. server `become_password`
+2. `--become-ask-pass` or `become_ask_pass`
+3. global `become_password`
+
+- `sake` only evaluates a `become_password` or asks if a command becomes another user on a server, and only asks if such a server has no `become_password` of its own
+- The password is never in a command line. `sudo` is told to write a prompt, which `sake` doesn't show, to its `stderr`, and the password is written to the `stdin` of the session only when `sudo` has written it, so a `NOPASSWD` rule never gets it. A command can't read it, as its `stdin` is `/dev/null`
+- If it's wrong, `sudo` fails with `sudo: 1 incorrect password attempt`, and `sake` doesn't send it again
+- The TUI can't ask for a password, as it owns the terminal, but it uses `become_password`
 
 ## Change Default Behavior of `sake`
 

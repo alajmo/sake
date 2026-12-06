@@ -73,6 +73,8 @@ type Config struct {
 	Shell             string
 	Become            *bool
 	BecomeUser        string
+	BecomePassword    *string
+	BecomeAskPass     bool
 	Envs              []string
 	Themes            []Theme
 	Specs             []Spec
@@ -101,6 +103,8 @@ type ConfigYAML struct {
 	Shell             string    `yaml:"shell"`
 	Become            *bool     `yaml:"become"`
 	BecomeUser        string    `yaml:"become_user"`
+	BecomePassword    *string   `yaml:"become_password"`
+	BecomeAskPass     *bool     `yaml:"become_ask_pass"`
 	Import            yaml.Node `yaml:"import"`
 	Env               yaml.Node `yaml:"env"`
 	Themes            yaml.Node `yaml:"themes"`

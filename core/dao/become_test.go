@@ -153,3 +153,31 @@ func TestBecomeOnLocalIsAnError(t *testing.T) {
 		t.Errorf("inherited become on local: %v", err)
 	}
 }
+
+func TestBecomePasswordIsParsed(t *testing.T) {
+	config, err := parseTestConfig(t, `become_password: $(pass sudo)
+become_ask_pass: true
+servers:
+  web:
+    host: 10.0.0.1
+    become_password: secret
+  db:
+    host: 10.0.0.2
+tasks:
+  t:
+    cmd: id
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if config.BecomePassword == nil || *config.BecomePassword != "$(pass sudo)" || !config.BecomeAskPass {
+		t.Errorf("config: %v, %v", config.BecomePassword, config.BecomeAskPass)
+	}
+	if s := config.Servers[0]; s.BecomePassword == nil || *s.BecomePassword != "secret" {
+		t.Errorf("web: %v", s.BecomePassword)
+	}
+	if s := config.Servers[1]; s.BecomePassword != nil {
+		t.Errorf("db: %v", *s.BecomePassword)
+	}
+}

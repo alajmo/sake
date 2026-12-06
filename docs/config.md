@@ -35,12 +35,20 @@ disable_verify_host: false
 # For instance: bash -c
 shell: bash
 
-# Run commands as another user with sudo, over ssh. It needs passwordless sudo for that user
-# (a NOPASSWD sudoers rule). It doesn't apply to local servers, local tasks or tty tasks [optional]
+# Run commands as another user with sudo, over ssh. If sudo asks for a password, set
+# become_password or become_ask_pass. It doesn't apply to local servers, local tasks or tty tasks [optional]
 become: true
 
 # The user to become when become is true. It defaults to root [optional]
 become_user: root
+
+# Password for sudo, when it asks for one. Accepts either a string or a shell command.
+# It's sent on the standard input of sudo, never on the command line [optional]
+become_password: $(pass show sudo)
+
+# Ask for the password for sudo when running, once for all servers
+# without a become_password of their own, like --become-ask-pass [optional]
+become_ask_pass: false
 
 # List of Servers
 servers:
@@ -85,6 +93,9 @@ servers:
 
    # The user to become, overrides the config's become_user [optional]
    become_user: deploy
+
+   # Password for sudo, overrides the config's become_password [optional]
+   become_password: $(echo $MY_SUDO_PASSWORD)
 
    # Run on localhost [optional]
    local: false

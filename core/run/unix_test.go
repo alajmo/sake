@@ -370,7 +370,7 @@ func TestBecomeCmdStringRuns(t *testing.T) {
 	}
 
 	for _, shell := range []string{"", "bash -c", "sh -e -c"} {
-		line := remoteCmdString([]string{"FOO=it's \"q\" $HOME"}, dir, shell, `printf '%s|%s\n' "$FOO" "$(pwd)"`, &Become{User: "deploy"})
+		line := remoteCmdString([]string{"FOO=it's \"q\" $HOME"}, dir, shell, `printf '%s|%s\n' "$FOO" "$(pwd)"`, &Become{User: "deploy", Prompt: "[p]"})
 		out, err := exec.Command("sh", "-c", line).CombinedOutput()
 		if err != nil {
 			t.Fatalf("shell %q: %v: %s", shell, err, out)
@@ -385,7 +385,7 @@ func TestBecomeCmdStringRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(string(got), "-n -u deploy -H -- sh -c ") {
+	if !strings.HasPrefix(string(got), "-S -p [p] -u deploy -H -- sh -c ") {
 		t.Errorf("sudo got %q", got)
 	}
 }

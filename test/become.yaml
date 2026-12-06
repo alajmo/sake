@@ -14,8 +14,29 @@ servers:
     identity_file: keys/id_ed25519_pem
     password: testing
 
-env:
-  NO_COLOR: true
+  # sudo asks for the password of pwuser, pw-secret
+  server-1-pw:
+    host: 172.24.2.2
+    user: pwuser
+    identity_file: keys/id_ed25519_pem
+    password: testing
+    become: true
+    become_password: pw-secret
+
+  server-1-pw-cmd:
+    host: 172.24.2.2
+    user: pwuser
+    identity_file: keys/id_ed25519_pem
+    password: testing
+    become: true
+    become_password: $(echo pw-secret)
+
+  server-1-no-pw:
+    host: 172.24.2.2
+    user: pwuser
+    identity_file: keys/id_ed25519_pem
+    password: testing
+    become: true
 
 specs:
   default:
@@ -78,3 +99,15 @@ tasks:
     target:
       servers: [localhost]
     cmd: echo ran locally
+
+  become-password:
+    desc: sudo asks for a password, from the server
+    target:
+      servers: [server-1-pw, server-1-pw-cmd]
+    cmd: id -un
+
+  become-no-password:
+    desc: sudo asks for a password that isn't given
+    target:
+      servers: [server-1-no-pw]
+    cmd: id -un

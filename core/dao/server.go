@@ -39,6 +39,9 @@ type Server struct {
 	IdentityFile *string
 	Password     *string
 
+	// The password of become_user for sudo, or a command that prints it
+	BecomePassword *string
+
 	// Internal
 	Group   string
 	PubFile *string
@@ -98,7 +101,10 @@ type ServerYAML struct {
 	BecomeUser   string    `yaml:"become_user"`
 	IdentityFile *string   `yaml:"identity_file"`
 	Password     *string   `yaml:"password"`
-	DirYAML      `yaml:",inline"`
+
+	BecomePassword *string `yaml:"become_password"`
+
+	DirYAML `yaml:",inline"`
 }
 
 func (s Server) GetValue(key string, _ int) string {
@@ -365,6 +371,8 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 				PubFile:      pubKeyFile,
 				Password:     password,
 
+				BecomePassword: serverYAML.BecomePassword,
+
 				RootDir:     filepath.Dir(c.Path),
 				context:     c.Path,
 				contextLine: c.Servers.Content[i].Line,
@@ -410,6 +418,8 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 					IdentityFile: identityFile,
 					PubFile:      pubKeyFile,
 					Password:     password,
+
+					BecomePassword: serverYAML.BecomePassword,
 
 					RootDir:     filepath.Dir(c.Path),
 					context:     c.Path,
@@ -463,6 +473,8 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 					PubFile:      pubKeyFile,
 					Password:     password,
 
+					BecomePassword: serverYAML.BecomePassword,
+
 					RootDir:     filepath.Dir(c.Path),
 					context:     c.Path,
 					contextLine: c.Servers.Content[i].Line,
@@ -492,6 +504,8 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 				IdentityFile: identityFile,
 				PubFile:      pubKeyFile,
 				Password:     password,
+
+				BecomePassword: serverYAML.BecomePassword,
 
 				RootDir:     filepath.Dir(c.Path),
 				context:     c.Path,
@@ -1044,6 +1058,8 @@ func CreateInventoryServers(inputHost string, i int, server Server, userArgs []s
 		IdentityFile: server.IdentityFile,
 		PubFile:      server.PubFile,
 		Password:     server.Password,
+
+		BecomePassword: server.BecomePassword,
 
 		RootDir:     server.RootDir,
 		context:     server.context,

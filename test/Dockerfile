@@ -12,9 +12,20 @@ RUN mkdir /home/test/.ssh && touch /home/test/.ssh
 
 COPY --chown=test:test ./authorized_keys /home/test/.ssh/authorized_keys
 
+# A user that sudo asks for a password
+RUN useradd --user-group --system --create-home -s /bin/bash --no-log-init pwuser
+RUN echo 'pwuser:pw-secret' | chpasswd
+
+USER pwuser
+
+RUN mkdir /home/pwuser/.ssh
+
+COPY --chown=pwuser:pwuser ./authorized_keys /home/pwuser/.ssh/authorized_keys
+
 USER root
 
 RUN usermod -aG sudo test
+RUN echo 'pwuser ALL=(ALL) ALL' > /etc/sudoers.d/pwuser && chmod 440 /etc/sudoers.d/pwuser
 RUN echo '%sudo ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers
 RUN echo 'MaxStartups 100:30:100' >> /etc/ssh/sshd_config
 
