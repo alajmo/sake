@@ -41,6 +41,9 @@ type ConfigResources struct {
 	Servers           []Server
 	Envs              []string
 
+	// The config files that were read
+	configFiles []string
+
 	ConfigErrors []ResourceErrors[ConfigYAML]
 	ImportErrors []ResourceErrors[Import]
 	ThemeErrors  []ResourceErrors[Theme]
@@ -230,6 +233,8 @@ func (c *ConfigYAML) parseConfig() (Config, error) {
 		Targets: cr.Targets,
 		Envs:    cr.Envs,
 		Path:    c.Path,
+
+		ConfigPaths: append([]string{c.Path}, cr.configFiles...),
 	}
 
 	if cr.DisableVerifyHost == nil {
@@ -593,6 +598,7 @@ func dfsImport(n *Node, m map[string]*Node, cycles *[]NodeLink, cr *ConfigResour
 		}
 
 		// Load resources from the config
+		cr.configFiles = append(cr.configFiles, nc.Path)
 		configYAML.loadResources(cr)
 
 		dfsImport(&nc, m, cycles, cr)

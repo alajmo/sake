@@ -54,18 +54,51 @@ func titleRow(title string) (*tview.TableCell, *tview.TableCell) {
 	return r1, r2
 }
 
+// tableSection is a section of a modal that shows rows of a label and its text,
+// as the help modal does
+type tableSection struct {
+	title string
+	rows  [][2]string
+}
+
+// fillSectionsTable adds the sections to the table, with their titles, and an
+// empty row between two sections
+func fillSectionsTable(table *tview.Table, sections []tableSection) {
+	currentRow := 0
+	for i, section := range sections {
+		// Add spacing between sections except for the first one
+		if i > 0 {
+			r1, r2 := titleRow("")
+			table.SetCell(currentRow, 0, r1)
+			table.SetCell(currentRow, 1, r2)
+			currentRow++
+		}
+
+		// Add section title
+		r1, r2 := titleRow(section.title)
+		table.SetCell(currentRow, 0, r1)
+		table.SetCell(currentRow, 1, r2)
+		currentRow++
+
+		// Add the rows of this section
+		for _, row := range section.rows {
+			r1, r2 := shortcutRow(row[0], row[1])
+			table.SetCell(currentRow, 0, r1)
+			table.SetCell(currentRow, 1, r2)
+			currentRow++
+		}
+	}
+}
+
 func createShortcutsTable() (*tview.Flex, *tview.Table) {
 	table := tview.NewTable()
 	table.SetEvaluateAllRows(true)
 	table.SetBackgroundColor(misc.STYLE_DEFAULT.Bg)
 
-	sections := []struct {
-		title     string
-		shortcuts [][2]string
-	}{
+	sections := []tableSection{
 		{
 			title: "--- Global ---",
-			shortcuts: [][2]string{
+			rows: [][2]string{
 				{"?", "Show this help"},
 				{"q, Ctrl + c", "Quit program"},
 				{"F5", "Reload app"},
@@ -74,7 +107,7 @@ func createShortcutsTable() (*tview.Flex, *tview.Table) {
 		},
 		{
 			title: "--- Navigation ---",
-			shortcuts: [][2]string{
+			rows: [][2]string{
 				{"r, F1", "Switch to run page"},
 				{"e, F2", "Switch to exec page"},
 				{"s, F3", "Switch to servers page"},
@@ -91,7 +124,7 @@ func createShortcutsTable() (*tview.Flex, *tview.Table) {
 		},
 		{
 			title: "--- Actions ---",
-			shortcuts: [][2]string{
+			rows: [][2]string{
 				{"Escape", "Close modal/filter/search"},
 				{"/", "Free text search"},
 				{"n/N", "Next/previous search result"},
@@ -111,31 +144,7 @@ func createShortcutsTable() (*tview.Flex, *tview.Table) {
 		},
 	}
 
-	// Populate table with sections
-	currentRow := 0
-	for i, section := range sections {
-		// Add spacing between sections except for the first one
-		if i > 0 {
-			r1, r2 := titleRow("")
-			table.SetCell(currentRow, 0, r1)
-			table.SetCell(currentRow, 1, r2)
-			currentRow++
-		}
-
-		// Add section title
-		r1, r2 := titleRow(section.title)
-		table.SetCell(currentRow, 0, r1)
-		table.SetCell(currentRow, 1, r2)
-		currentRow++
-
-		// Add shortcuts for this section
-		for _, shortcut := range section.shortcuts {
-			r1, r2 := shortcutRow(shortcut[0], shortcut[1])
-			table.SetCell(currentRow, 0, r1)
-			table.SetCell(currentRow, 1, r2)
-			currentRow++
-		}
-	}
+	fillSectionsTable(table, sections)
 
 	versionString := fmt.Sprintf("[-:-:b]Sake %s", Version)
 	text := tview.NewTextView()

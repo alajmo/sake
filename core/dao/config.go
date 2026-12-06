@@ -78,6 +78,12 @@ type Config struct {
 	Servers           []Server
 	Tasks             []Task
 	Path              string
+
+	// UserConfigFile is the user config that is read, if there is one
+	UserConfigFile *string
+	// ConfigPaths are the config files that were read: the config, and the
+	// configs it imports, with the user config
+	ConfigPaths []string
 }
 
 type ConfigYAML struct {
@@ -180,6 +186,7 @@ func ReadConfig(configFilepath string, userConfigPath string, sshConfigFile stri
 
 	config, configErr := configYAML.parseConfig()
 	config.SSHConfigFile = sshConfigPath
+	config.UserConfigFile = userConfigFile
 	config.CheckConfigNoColor()
 
 	if configErr != nil {
