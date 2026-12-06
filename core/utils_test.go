@@ -42,6 +42,9 @@ func TestParseHostName(t *testing.T) {
 	checkEqHost(t, "user@resolved:44", "test", 33, "resolved", "user", 44)
 	checkEqHost(t, "resolved.com:44", "test", 33, "resolved.com", "test", 44)
 
+	// In brackets
+	checkEqHost(t, "[resolved]:44", "test", 33, "resolved", "test", 44)
+
 	// URI
 	checkEqHost(t, "ssh://user@resolved:44", "test", 33, "resolved", "user", 44)
 	if _, _, _, err := ParseHostName("ssh://resolved/path", "test", 33); err == nil {
