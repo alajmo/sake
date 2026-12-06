@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"text/template"
@@ -15,7 +16,6 @@ import (
 
 	"github.com/jedib0t/go-pretty/v6/text"
 	"golang.org/x/crypto/ssh"
-	"golang.org/x/exp/slices"
 	"golang.org/x/term"
 
 	"github.com/alajmo/sake/core"

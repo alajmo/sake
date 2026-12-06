@@ -719,8 +719,9 @@ func TestHandshakeTimeoutSkipsHostKeyCheck(t *testing.T) {
 	_ = client.Close()
 }
 
-// The host key is checked again on each re-key, after the handshake, which
-// the handshake's timeout doesn't touch
+// The handshake's timeout ends with the handshake: a connection that is set up
+// isn't closed when the timeout passes, also when it re-keys after, which
+// x/crypto only checks the host key for again if it changed.
 func TestHandshakeTimeoutAllowsRekeys(t *testing.T) {
 	_, pub, priv := writeKey(t, "")
 	signer, err := ssh.NewSignerFromKey(priv)
@@ -728,16 +729,12 @@ func TestHandshakeTimeoutAllowsRekeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	port := startSSHServer(t, pub)
-	var checks atomic.Int64
 	config := &ssh.ClientConfig{
-		Config:  ssh.Config{RekeyThreshold: 256},
-		User:    "test",
-		Auth:    []ssh.AuthMethod{ssh.PublicKeys(signer)},
-		Timeout: 5 * time.Second,
-		HostKeyCallback: func(string, net.Addr, ssh.PublicKey) error {
-			checks.Add(1)
-			return nil
-		},
+		Config:          ssh.Config{RekeyThreshold: 256},
+		User:            "test",
+		Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		Timeout:         300 * time.Millisecond,
+		HostKeyCallback: func(string, net.Addr, ssh.PublicKey) error { return nil },
 	}
 	client, err := dialSSH("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))), config)
 	if err != nil {
@@ -745,15 +742,15 @@ func TestHandshakeTimeoutAllowsRekeys(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = client.Close() })
 
+	// Past the timeout, the connection is still there
+	time.Sleep(2 * config.Timeout)
+
 	// Each request is more than the threshold, so the connection re-keys
 	payload := bytes.Repeat([]byte("x"), 512)
 	for i := range 20 {
 		if _, _, err := client.SendRequest("test@sake", true, payload); err != nil {
-			t.Fatalf("request %d failed: %v", i, err)
+			t.Fatalf("request %d, after the handshake's timeout, failed: %v", i, err)
 		}
-	}
-	if checks.Load() < 2 {
-		t.Fatalf("the host key was checked %d times, want a re-key", checks.Load())
 	}
 }
 
