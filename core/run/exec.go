@@ -487,19 +487,46 @@ func (run *Run) SetClients(
 			closeAgent()
 		}
 	}()
-	openAgent := func(target dao.Server) ([]ssh.Signer, error) {
-		sock, err := agentSocket(target)
-		if err != nil || sock == "" {
-			return nil, err
+
+	// The distinct agents are opened at once, so agents that don't answer
+	// cost one default_timeout together, not one each
+	sockets := map[string]bool{}
+	for _, server := range run.Servers {
+		if server.Local {
+			continue
 		}
-		if _, opened := agentKeys[sock]; !opened && agentErrs[sock] == nil {
+		if sock, err := agentSocket(server); err == nil && sock != "" {
+			sockets[sock] = true
+		}
+		for _, bastion := range server.Bastions {
+			if sock, err := agentSocket(dao.Server{Host: bastion.Host, User: bastion.User, Port: bastion.Port, IdentityAgent: bastion.IdentityAgent}); err == nil && sock != "" {
+				sockets[sock] = true
+			}
+		}
+	}
+	var agentWG sync.WaitGroup
+	var agentMu sync.Mutex
+	for sock := range sockets {
+		agentWG.Add(1)
+		go func() {
+			defer agentWG.Done()
 			keys, closeAgent, dialErr := getAgentSigners(sock, time.Duration(run.Config.DefaultTimeout)*time.Second)
+			agentMu.Lock()
+			defer agentMu.Unlock()
 			if dialErr != nil {
 				agentErrs[sock] = fmt.Errorf("ssh-agent: %w", dialErr)
 			} else {
 				closeAgents = append(closeAgents, closeAgent)
 				agentKeys[sock] = keys
 			}
+		}()
+	}
+	agentWG.Wait()
+
+	openAgent := func(target dao.Server) ([]ssh.Signer, error) {
+		sock, err := agentSocket(target)
+		if err != nil || sock == "" {
+			return nil, err
 		}
 		return agentKeys[sock], agentErrs[sock]
 	}

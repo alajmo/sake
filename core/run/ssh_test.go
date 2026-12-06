@@ -1637,3 +1637,28 @@ func TestSetClientsAgentReasons(t *testing.T) {
 		t.Errorf("unreachable servers are %+v, want behind, with the agent once", unreachable)
 	}
 }
+
+// Agents that never answer are waited for together, not one after another
+func TestSetClientsDialsAgentsAtOnce(t *testing.T) {
+	_, pub, _ := writeKey(t, "")
+	port := startSSHServer(t, pub)
+	var servers []dao.Server
+	for i := range 3 {
+		servers = append(servers, dao.Server{Name: fmt.Sprintf("remote%d", i), Host: "127.0.0.1", Port: port, User: "test", IdentityAgent: startSilentAgent(t)})
+	}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	runner := &Run{Servers: servers, Task: task, Config: dao.Config{DefaultTimeout: 1, DisableVerifyHost: true}, NoPrompt: true}
+
+	start := time.Now()
+	unreachable, err := runner.SetClients(task, &core.RunFlags{}, 6, make(chan Client, 6), make(chan ErrConnect, 6))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(runner.CleanupClients)
+	if len(unreachable) != 3 {
+		t.Errorf("unreachable servers are %+v, want all 3, for their agents", unreachable)
+	}
+	if elapsed := time.Since(start); elapsed > 2500*time.Millisecond {
+		t.Errorf("3 agents that never answer took %v, want about the default_timeout of 1s", elapsed)
+	}
+}
