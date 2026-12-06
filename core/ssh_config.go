@@ -353,13 +353,19 @@ func parseInternal(r io.Reader, cfg string, in *includes) (*hostinfoMap, error) 
 					case "port":
 						info.Port = a
 					case "proxyjump":
-						info.ProxyJump = a
+						// It competes with ProxyCommand, as in ssh: whichever
+						// is set first prevents the other
+						if info.ProxyCommand == "" {
+							info.ProxyJump = a
+						}
 					case "identityfile":
 						info.IdentityFiles = append(info.IdentityFiles, a)
 					}
 				case "proxycommand":
 					// The command is the rest of the line, quotes and all
-					info.ProxyCommand = value
+					if info.ProxyJump == "" {
+						info.ProxyCommand = value
+					}
 				case "forwardagent": // not used
 					info.ForwardAgent = value
 				case "requesttty": // not used
@@ -466,10 +472,10 @@ func mergeHostinfo(h1 hostinfo, h2 hostinfo) hostinfo {
 	if h1.User != "" {
 		h2.User = h1.User
 	}
-	if h1.ProxyJump != "" {
+	// ProxyJump and ProxyCommand compete, as in ssh: what h1 sets first
+	// prevents the other of h2's
+	if h1.ProxyJump != "" || h1.ProxyCommand != "" {
 		h2.ProxyJump = h1.ProxyJump
-	}
-	if h1.ProxyCommand != "" {
 		h2.ProxyCommand = h1.ProxyCommand
 	}
 

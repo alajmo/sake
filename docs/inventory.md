@@ -76,7 +76,9 @@ Host myhost
   ProxyCommand sh -c "aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters 'portNumber=%p'"
 ```
 
-The command is run by your shell, with `%h` as the host, `%p` as the port, `%r` as the user and `%%` as a `%`, and sake talks SSH over its input and output. It ends with the connection. A `ProxyCommand` is used instead of the `ProxyJump` of the ssh config, and is ignored for a server with a `bastion` set in sake. `ProxyCommand none` turns off the one of `Host *`.
+The command is run by your shell, with `%h` as the host, `%p` as the port, `%r` as the user and `%%` as a `%`, and sake talks SSH over its input and output. It ends with the connection, and it has no terminal, so it can't ask you anything: log in first, like with `aws sso login`. A `ProxyCommand` and a `ProxyJump` compete as in ssh, where whichever is set first wins, and the `ProxyCommand` is ignored for a server with a `bastion` set in sake. `ProxyCommand none` turns off the one of `Host *`.
+
+The server needs a `Host` entry of its own in the ssh config, like `Host myhost` above: a wildcard section like `Host i-* mi-*` alone isn't applied to a server in `sake.yaml` that has no entry of its own, as with the other settings in it.
 
 ## Known Hosts
 

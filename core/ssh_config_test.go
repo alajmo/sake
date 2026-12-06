@@ -473,3 +473,48 @@ func TestSSHConfigIdentityFileOrder(t *testing.T) {
 		t.Errorf("a host without a section has identity files %q, want /wild", got)
 	}
 }
+
+// ProxyJump and ProxyCommand compete, as in ssh: whichever is set first
+// prevents the other, in a section and between a host and Host *
+func TestSSHConfigProxyJumpCommandCompete(t *testing.T) {
+	content := `
+Host jumped
+  HostName 10.0.0.1
+  ProxyJump jump
+Host commanded
+  HostName 10.0.0.2
+  ProxyCommand nc %h %p
+Host both-jump-first
+  HostName 10.0.0.3
+  ProxyJump jump
+  ProxyCommand nc %h %p
+Host both-command-first
+  HostName 10.0.0.4
+  ProxyCommand nc %h %p
+  ProxyJump jump
+Host nojump
+  HostName 10.0.0.5
+  ProxyJump none
+Host plain
+  HostName 10.0.0.6
+Host *
+  ProxyCommand ssh -W %h:%p wild
+`
+	config, err := parseSSHConfig(strings.NewReader(content), "config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string][2]string{
+		// ProxyJump, ProxyCommand
+		"jumped":             {"jump", ""},
+		"commanded":          {"", "nc %h %p"},
+		"both-jump-first":    {"jump", ""},
+		"both-command-first": {"", "nc %h %p"},
+		"nojump":             {"none", ""},
+		"plain":              {"", "ssh -W %h:%p wild"},
+	} {
+		if got := config.Host(name); got.ProxyJump != want[0] || got.ProxyCommand != want[1] {
+			t.Errorf("%s has ProxyJump %q and ProxyCommand %q, want %q and %q", name, got.ProxyJump, got.ProxyCommand, want[0], want[1])
+		}
+	}
+}

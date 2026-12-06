@@ -1,6 +1,7 @@
 package run
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,6 +13,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
@@ -172,5 +176,92 @@ Host *
 	}
 	if len(servers[3].Bastions) != 1 {
 		t.Errorf("the server with a bastion in sake has bastions %+v, want it", servers[3].Bastions)
+	}
+}
+
+// The host key is checked over a ProxyCommand as over TCP: a key in the known
+// hosts file is trusted, and an unknown host isn't, without asking
+func TestProxyCommandChecksHostKey(t *testing.T) {
+	skipWithoutShell(t)
+	identity, pub, _ := writeKey(t, "")
+	port := startSSHServer(t, pub)
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port)))
+
+	// The server's host key, which the handshake gives before it logs in
+	var hostKey ssh.PublicKey
+	_, _ = ssh.Dial("tcp", addr, &ssh.ClientConfig{
+		User: "test",
+		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			hostKey = key
+			return errors.New("only the key is wanted")
+		},
+	})
+	if hostKey == nil {
+		t.Fatal("the test server gave no host key")
+	}
+	knownHosts := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(knownHosts, []byte(knownhosts.Line([]string{addr}, hostKey)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	empty := filepath.Join(t.TempDir(), "empty_known_hosts")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	connect := func(knownHostsFile string) (*Run, []ErrConnect) {
+		t.Helper()
+		server := dao.Server{Name: "remote", Host: "127.0.0.1", Port: port, User: "test", IdentityFile: &identity, IdentityAgent: "none", ProxyCommand: helperCommand("")}
+		runner := &Run{Servers: []dao.Server{server}, Task: task, Config: dao.Config{DefaultTimeout: 5, KnownHostsFile: knownHostsFile}, NoPrompt: true, Canceler: NewCanceler()}
+		unreachable, err := runner.SetClients(task, &core.RunFlags{}, 2, make(chan Client, 2), make(chan ErrConnect, 2))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(runner.CleanupClients)
+		return runner, unreachable
+	}
+
+	runner, unreachable := connect(knownHosts)
+	if _, ok := runner.RemoteClients["remote"]; !ok {
+		t.Errorf("the host in the known hosts file isn't reachable: %+v", unreachable)
+	}
+	_, unreachable = connect(empty)
+	if len(unreachable) != 1 || !strings.Contains(unreachable[0].Reason, "unknown host") {
+		t.Errorf("unreachable servers are %+v, want remote, with an unknown host", unreachable)
+	}
+}
+
+// A ProxyCommand that never connects is unreachable after default_timeout,
+// and its process ends
+func TestProxyCommandTimesOut(t *testing.T) {
+	skipWithoutShell(t)
+	identity, _, _ := writeKey(t, "")
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	server := dao.Server{Name: "remote", Host: "127.0.0.1", Port: 22, User: "test", IdentityFile: &identity, IdentityAgent: "none", ProxyCommand: "echo $$ > " + pidFile + "; exec sleep 60"}
+	runner := &Run{Servers: []dao.Server{server}, Task: task, Config: dao.Config{DefaultTimeout: 1, DisableVerifyHost: true}, NoPrompt: true, Canceler: NewCanceler()}
+
+	start := time.Now()
+	unreachable, err := runner.SetClients(task, &core.RunFlags{}, 2, make(chan Client, 2), make(chan ErrConnect, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(runner.CleanupClients)
+	if len(unreachable) != 1 || time.Since(start) > 4*time.Second {
+		t.Errorf("unreachable servers are %+v after %v, want remote, after about 1s", unreachable, time.Since(start))
+	}
+
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
+	process, _ := os.FindProcess(pid)
+	deadline := time.Now().Add(5 * time.Second)
+	for process.Signal(syscall.Signal(0)) == nil {
+		if time.Now().After(deadline) {
+			t.Fatal("the ProxyCommand keeps running after the timeout")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
