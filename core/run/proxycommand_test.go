@@ -1,11 +1,13 @@
 package run
 
 import (
+	"crypto/sha1"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -57,15 +59,36 @@ func skipWithoutShell(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the test ProxyCommands are shell commands")
 	}
+	// The user's shell runs a ProxyCommand, and these are POSIX shell commands
+	t.Setenv("SHELL", "/bin/sh")
 }
 
 func TestExpandProxyCommand(t *testing.T) {
-	server := dao.Server{Host: "10.0.0.1", Port: 2222, User: "deploy"}
-	got, err := expandProxyCommand("nc -X 5 %h %p # %r@%h 100%%", server)
-	if want := "nc -X 5 10.0.0.1 2222 # deploy@10.0.0.1 100%"; err != nil || got != want {
+	server := dao.Server{Host: "10.0.0.1", HostAlias: "myhost", Port: 2222, User: "deploy"}
+	got, err := expandProxyCommand("nc -X 5 %h %p # %r@%h %n/%k 100%% [%j] %T", server)
+	if want := "nc -X 5 10.0.0.1 2222 # deploy@10.0.0.1 myhost/10.0.0.1 100% [] NONE"; err != nil || got != want {
 		t.Errorf("expandProxyCommand = %q, %v, want %q", got, err, want)
 	}
-	for _, command := range []string{"nc %n", "nc %", "nc %C"} {
+
+	// The tokens of IdentityAgent: the local user, and the hash of the local host, host, port and user
+	local, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = expandProxyCommand("%u %C", server)
+	if want := fmt.Sprintf("%s %x", local.Username, sha1.Sum([]byte(host+"10.0.0.1"+"2222"+"deploy"))); err != nil || got != want {
+		t.Errorf("expandProxyCommand = %q, %v, want %q", got, err, want)
+	}
+
+	// Without the host as written, %n is the host
+	if got, err := expandProxyCommand("%n", dao.Server{Host: "10.0.0.1"}); err != nil || got != "10.0.0.1" {
+		t.Errorf("expandProxyCommand(%%n) = %q, %v, want 10.0.0.1", got, err)
+	}
+	for _, command := range []string{"nc %z", "nc %"} {
 		if got, err := expandProxyCommand(command, server); err == nil {
 			t.Errorf("expandProxyCommand(%q) = %q, want an error", command, got)
 		}
@@ -263,5 +286,30 @@ func TestProxyCommandTimesOut(t *testing.T) {
 			t.Fatal("the ProxyCommand keeps running after the timeout")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A command that was stopped, and exits with a status for it, isn't blamed
+// for a connection that failed for another reason: here an unknown host key
+func TestProxyCommandStoppedIsntBlamed(t *testing.T) {
+	skipWithoutShell(t)
+	identity, pub, _ := writeKey(t, "")
+	port := startSSHServer(t, pub)
+	empty := filepath.Join(t.TempDir(), "empty_known_hosts")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	// A shell that exits with status 143 when it's stopped, like a wrapper does
+	command := "trap 'exit 143' TERM; " + helperCommand("SAKE_PROXY_LINGER=1")
+	server := dao.Server{Name: "remote", Host: "127.0.0.1", Port: port, User: "test", IdentityFile: &identity, IdentityAgent: "none", ProxyCommand: command}
+	runner := &Run{Servers: []dao.Server{server}, Task: task, Config: dao.Config{DefaultTimeout: 5, KnownHostsFile: empty}, NoPrompt: true, Canceler: NewCanceler()}
+	unreachable, err := runner.SetClients(task, &core.RunFlags{}, 2, make(chan Client, 2), make(chan ErrConnect, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(runner.CleanupClients)
+	if len(unreachable) != 1 || !strings.Contains(unreachable[0].Reason, "unknown host") || strings.Contains(unreachable[0].Reason, "status") {
+		t.Errorf("unreachable servers are %+v, want remote, with the unknown host and no exit status", unreachable)
 	}
 }

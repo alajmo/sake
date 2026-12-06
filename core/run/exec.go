@@ -946,6 +946,9 @@ func ParseServers(
 		}
 
 		// HostName
+		if (*servers)[i].HostAlias == "" {
+			(*servers)[i].HostAlias = (*servers)[i].Host
+		}
 		host := serv.HostName
 		if host != "" {
 			(*servers)[i].Host = hostNameAsWritten(host, (*servers)[i].Host)

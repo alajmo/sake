@@ -121,6 +121,15 @@ func ExecTTY(cmd string, envs []string, workDir string) error {
 	return unix.Exec(execBin, []string{shell, "-c", cmd}, userEnv)
 }
 
+// proxyShell returns what runs a ProxyCommand: the user's shell, as ssh does
+func proxyShell(command string) *exec.Cmd {
+	shell := os.Getenv("SHELL")
+	if shell == "" {
+		shell = "/bin/sh"
+	}
+	return exec.Command(shell, "-c", command)
+}
+
 // setOwnProcessGroup makes cmd start in its own process group, which
 // stopProcessGroup stops, with the processes cmd starts. It's also a new
 // session, without a terminal: a command in another process group that reads

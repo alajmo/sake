@@ -7,9 +7,18 @@ import (
 	"errors"
 	"os/exec"
 	"strconv"
+	"syscall"
 
 	"github.com/alajmo/sake/core/dao"
 )
+
+// proxyShell returns what runs a ProxyCommand: cmd, given the command line as
+// it is, as Go would quote the quotes in the command, which cmd doesn't read
+func proxyShell(command string) *exec.Cmd {
+	cmd := exec.Command("cmd.exe")
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: "cmd.exe /C " + command}
+	return cmd
+}
 
 // setOwnProcessGroup does nothing on Windows
 func setOwnProcessGroup(cmd *exec.Cmd) {}

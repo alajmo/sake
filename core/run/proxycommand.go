@@ -1,16 +1,16 @@
 package run
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/exec"
-	"runtime"
-	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -19,8 +19,9 @@ import (
 )
 
 // expandProxyCommand returns a server's ProxyCommand with the tokens ssh
-// expands in it replaced: %h is the host, %p the port, %r the user and %% a %.
-// Another token is an error, instead of a command that was never written.
+// expands in it replaced: %h is the host, %n the host as written, %p the port,
+// %r the user, %u the local user, %C a hash of them, %% a % and so on. A token
+// ssh doesn't have is an error, instead of a command that was never written.
 func expandProxyCommand(command string, server dao.Server) (string, error) {
 	var b strings.Builder
 	for i := 0; i < len(command); i++ {
@@ -34,32 +35,24 @@ func expandProxyCommand(command string, server dao.Server) (string, error) {
 			return "", errors.New("ProxyCommand ends with a lone %")
 		}
 		switch command[i] {
-		case '%':
-			b.WriteByte('%')
-		case 'h':
+		case 'n':
+			b.WriteString(cmp.Or(server.HostAlias, server.Host))
+		case 'k':
 			b.WriteString(server.Host)
-		case 'p':
-			b.WriteString(strconv.Itoa(int(server.Port)))
-		case 'r':
-			b.WriteString(server.User)
+		case 'j':
+			// The ProxyJump, which a ProxyCommand excludes
+		case 'T':
+			b.WriteString("NONE")
 		default:
-			return "", fmt.Errorf("ProxyCommand: the token %%%c isn't supported", command[i])
+			// %%, %h, %p, %r, %u, %d, %i, %l, %L and %C, as in IdentityAgent
+			value, err := agentToken(command[i], server)
+			if err != nil {
+				return "", fmt.Errorf("ProxyCommand: %w", err)
+			}
+			b.WriteString(value)
 		}
 	}
 	return b.String(), nil
-}
-
-// proxyShell returns what runs a ProxyCommand: the user's shell, as ssh does,
-// or cmd on Windows
-func proxyShell(command string) *exec.Cmd {
-	if runtime.GOOS == "windows" {
-		return exec.Command("cmd.exe", "/C", command)
-	}
-	shell := os.Getenv("SHELL")
-	if shell == "" {
-		shell = "/bin/sh"
-	}
-	return exec.Command(shell, "-c", command)
 }
 
 // tail keeps the end of what's written to it
@@ -104,6 +97,8 @@ type proxyConn struct {
 
 	reaped  chan struct{} // closed when the command has ended
 	waitErr error         // why, set before reaped is closed
+	// Whether its output ended by itself, before Close stopped it
+	sawEOF atomic.Bool
 
 	closeOnce sync.Once
 }
@@ -125,6 +120,9 @@ func startProxyCommand(command, addr string) (*proxyConn, error) {
 
 	conn := &proxyConn{addr: addr, in: stdinW, out: stdoutR, stderr: &tail{}, reaped: make(chan struct{})}
 	conn.cmd = proxyShell(command)
+	// Wait gives up on the pipes of a process that outlives its group, like
+	// one that started another session, instead of never returning
+	conn.cmd.WaitDelay = 2 * time.Second
 	conn.cmd.Stdin = stdinR
 	conn.cmd.Stdout = stdoutW
 	conn.cmd.Stderr = conn.stderr
@@ -147,7 +145,13 @@ func startProxyCommand(command, addr string) (*proxyConn, error) {
 	return conn, nil
 }
 
-func (c *proxyConn) Read(p []byte) (int, error)  { return c.out.Read(p) }
+func (c *proxyConn) Read(p []byte) (int, error) {
+	n, err := c.out.Read(p)
+	if err == io.EOF {
+		c.sawEOF.Store(true)
+	}
+	return n, err
+}
 func (c *proxyConn) Write(p []byte) (int, error) { return c.in.Write(p) }
 
 // Close ends the command and the processes it started. It doesn't wait for
@@ -179,8 +183,9 @@ func (c *proxyConn) explain(err error) error {
 	var exitErr *exec.ExitError
 	select {
 	case <-c.reaped:
-		// A command that ended with a status ended by itself, not by being stopped
-		if errors.As(c.waitErr, &exitErr) && exitErr.ExitCode() > 0 {
+		// Only a command whose output ended by itself failed: one that was
+		// stopped may have exited with a status for it
+		if c.sawEOF.Load() && errors.As(c.waitErr, &exitErr) && exitErr.ExitCode() > 0 {
 			reason += fmt.Sprintf("; ProxyCommand exited with status %d", exitErr.ExitCode())
 		}
 	default:
