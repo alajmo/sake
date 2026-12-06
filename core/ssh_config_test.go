@@ -418,3 +418,14 @@ Host myhost
 		}
 	}
 }
+
+// A comment after Match all doesn't make it another block
+func TestSSHConfigMatchAllComment(t *testing.T) {
+	config, err := parseSSHConfig(strings.NewReader("Match all # everyone\n  User admin\n\nHost a\n  HostName 10.0.0.1\n"), "config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := config.Host("a").User; got != "admin" {
+		t.Errorf("host a has user %q, want admin from Match all", got)
+	}
+}

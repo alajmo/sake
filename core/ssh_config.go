@@ -220,7 +220,8 @@ func parseInternal(r io.Reader, cfg string, in *includes) (*hostinfoMap, error) 
 		// to none, as their criteria aren't evaluated. Else the block's
 		// settings would join the section before it.
 		if key, args := splitConfigLine(string(line)); key == "match" {
-			if strings.EqualFold(args, "all") {
+			// Match all, and a comment after it
+			if fields := configFields(args); len(fields) == 1 && strings.EqualFold(fields[0], "all") {
 				line = []byte("Host *")
 			} else {
 				line = []byte("Host " + skippedMatchBlock)
