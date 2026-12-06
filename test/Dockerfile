@@ -12,6 +12,8 @@ RUN mkdir /home/test/.ssh && touch /home/test/.ssh
 
 COPY --chown=test:test ./authorized_keys /home/test/.ssh/authorized_keys
 
+USER root
+
 # A user that sudo asks for a password
 RUN useradd --user-group --system --create-home -s /bin/bash --no-log-init pwuser
 RUN echo 'pwuser:pw-secret' | chpasswd
