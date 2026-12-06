@@ -42,6 +42,9 @@ type Server struct {
 	PubFile *string
 	// The IdentityAgent from the user's ssh config, "" if not set
 	IdentityAgent string
+	// The ProxyCommand from the user's ssh config, which connects to the
+	// server, "" if not set or if a bastion is set in sake
+	ProxyCommand string
 
 	RootDir     string // config dir
 	context     string // config path
