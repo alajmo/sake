@@ -146,6 +146,15 @@ func parseReader(r io.Reader, cfg string, in *includes) ([]*Endpoint, []wildcard
 	return endpoints, sections, nil
 }
 
+// proxyCommand returns the ProxyCommand, "" for none, which turns off the one
+// of a wildcard section, as in ssh
+func proxyCommand(command string) string {
+	if strings.EqualFold(command, "none") {
+		return ""
+	}
+	return command
+}
+
 func newEndpoint(name string, info hostinfo) Endpoint {
 	return Endpoint{
 		Name:          name,
@@ -153,6 +162,7 @@ func newEndpoint(name string, info hostinfo) Endpoint {
 		Port:          info.Port,
 		User:          info.User,
 		ProxyJump:     info.ProxyJump,
+		ProxyCommand:  proxyCommand(info.ProxyCommand),
 		IdentityFiles: info.IdentityFiles,
 		ForwardAgent:  StringToBool(info.ForwardAgent),
 		RequestTTY:    StringToBool(info.RequestTTY),
@@ -177,6 +187,7 @@ type Endpoint struct {
 	Port          string
 	User          string
 	ProxyJump     string
+	ProxyCommand  string
 	ForwardAgent  bool
 	RequestTTY    bool
 	RemoteCommand string
@@ -190,6 +201,7 @@ type hostinfo struct {
 	Port          string
 	User          string
 	ProxyJump     string
+	ProxyCommand  string
 	ForwardAgent  string
 	RequestTTY    string
 	RemoteCommand string
@@ -341,9 +353,18 @@ func parseInternal(r io.Reader, cfg string, in *includes) (*hostinfoMap, error) 
 					case "port":
 						info.Port = a
 					case "proxyjump":
-						info.ProxyJump = a
+						// It competes with ProxyCommand, as in ssh: whichever
+						// is set first prevents the other
+						if info.ProxyCommand == "" {
+							info.ProxyJump = a
+						}
 					case "identityfile":
 						info.IdentityFiles = append(info.IdentityFiles, a)
+					}
+				case "proxycommand":
+					// The command is the rest of the line, quotes and all
+					if info.ProxyJump == "" {
+						info.ProxyCommand = value
 					}
 				case "forwardagent": // not used
 					info.ForwardAgent = value
@@ -451,8 +472,11 @@ func mergeHostinfo(h1 hostinfo, h2 hostinfo) hostinfo {
 	if h1.User != "" {
 		h2.User = h1.User
 	}
-	if h1.ProxyJump != "" {
+	// ProxyJump and ProxyCommand compete, as in ssh: what h1 sets first
+	// prevents the other of h2's
+	if h1.ProxyJump != "" || h1.ProxyCommand != "" {
 		h2.ProxyJump = h1.ProxyJump
+		h2.ProxyCommand = h1.ProxyCommand
 	}
 
 	// h1 comes first, as its scalars win, and ssh tries the identity files in

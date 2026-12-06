@@ -67,6 +67,19 @@ servers:
 
 You can also define entries in your `~/.ssh/config` file and `sake` will try to resolve them.
 
+A server in your ssh config can be reached through a `ProxyJump`, or a `ProxyCommand`, like AWS SSM:
+
+```
+Host myhost
+  HostName i-abcdef
+  User ec2-user
+  ProxyCommand sh -c "aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters 'portNumber=%p'"
+```
+
+The command is run by your shell, with `%h` as the host, `%n` as the host as written, `%p` as the port, `%r` as the user, `%u` as your local user, `%C` as the hash of them and `%%` as a `%` (the tokens of `ssh_config`, as for `IdentityAgent`), and sake talks SSH over its input and output. It ends with the connection, and it has no terminal, so it can't ask you anything: log in first, like with `aws sso login`. A `ProxyCommand` and a `ProxyJump` compete as in ssh, where whichever is set first wins, and the `ProxyCommand` is ignored for a server with a `bastion` set in sake. `ProxyCommand none` turns off the one of `Host *`.
+
+The server needs a `Host` entry of its own in the ssh config, like `Host myhost` above: a wildcard section like `Host i-* mi-*` alone isn't applied to a server in `sake.yaml` that has no entry of its own, as with the other settings in it.
+
 ## Known Hosts
 
 By default a `known_hosts` file is used to verify host connections. If you wish to disable verification, set the global property `disable_verify_host` to true:

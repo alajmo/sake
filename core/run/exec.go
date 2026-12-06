@@ -412,6 +412,10 @@ func (run *Run) SetClients(
 		}
 
 		dial := run.Canceler.dialSSH()
+		// A ProxyCommand connects to the server, which has no bastions then
+		if server.ProxyCommand != "" && len(server.Bastions) == 0 {
+			dial = run.Canceler.dialProxyCommand(server)
+		}
 		for i, bastionServer := range server.Bastions {
 			bastion := &SSHClient{
 				Name:       "Bastion",
@@ -784,6 +788,8 @@ func (run *Run) CleanupClients() {
 			}
 		}
 	}
+
+	waitProxyCommands()
 }
 
 // ParseServers resolves host, port, proxyjump in user ssh config
@@ -850,7 +856,14 @@ func ParseServers(
 		// them, and its IdentityAgent and IdentityFile. ProxyJump none is no
 		// bastion, as in ssh.
 		var bastionErr error
-		if proxyJump := serv.ProxyJump; proxyJump != "" && !strings.EqualFold(proxyJump, "none") && len((*servers)[i].Bastions) == 0 {
+		// A ProxyCommand connects to the server, instead of the ProxyJump of
+		// the ssh config, but not if sake sets bastions
+		proxyJump := serv.ProxyJump
+		if len((*servers)[i].Bastions) == 0 && serv.ProxyCommand != "" {
+			(*servers)[i].ProxyCommand = serv.ProxyCommand
+			proxyJump = ""
+		}
+		if proxyJump != "" && !strings.EqualFold(proxyJump, "none") && len((*servers)[i].Bastions) == 0 {
 			for _, hop := range strings.Split(proxyJump, ",") {
 				// As in ssh, a hop is on port 22 and the local user's unless it
 				// or its section sets them, not the server's
@@ -935,6 +948,9 @@ func ParseServers(
 		}
 
 		// HostName
+		if (*servers)[i].HostAlias == "" {
+			(*servers)[i].HostAlias = (*servers)[i].Host
+		}
 		host := serv.HostName
 		if host != "" {
 			(*servers)[i].Host = hostNameAsWritten(host, (*servers)[i].Host)

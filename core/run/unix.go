@@ -51,9 +51,12 @@ func sshArgs(server dao.Server, disableVerifyHost bool, knownHostFile string, ss
 		args = append(args, "-i", *server.IdentityFile)
 	}
 
-	// TODO:
+	// ssh gets the server by its HostName, so it doesn't read the ProxyCommand
+	// of the server's own section: ssh expands its tokens
 	if len(server.Bastions) > 0 {
 		args = append(args, "-J", jumpHosts(server.Bastions))
+	} else if server.ProxyCommand != "" {
+		args = append(args, "-o", "ProxyCommand="+server.ProxyCommand)
 	}
 
 	return args
@@ -121,6 +124,15 @@ func ExecTTY(cmd string, envs []string, workDir string) error {
 	return unix.Exec(execBin, []string{shell, "-c", cmd}, userEnv)
 }
 
+// proxyShell returns what runs a ProxyCommand: the user's shell, as ssh does
+func proxyShell(command string) *exec.Cmd {
+	shell := os.Getenv("SHELL")
+	if shell == "" {
+		shell = "/bin/sh"
+	}
+	return exec.Command(shell, "-c", command)
+}
+
 // setOwnProcessGroup makes cmd start in its own process group, which
 // stopProcessGroup stops, with the processes cmd starts. It's also a new
 // session, without a terminal: a command in another process group that reads
@@ -160,6 +172,7 @@ func stopProcessGroup(cmd *exec.Cmd, reaped <-chan struct{}) (wait func()) {
 		case <-reaped:
 		case <-time.After(grace):
 			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			waitReaped(reaped)
 			return
 		}
 		for ; time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
@@ -169,8 +182,18 @@ func stopProcessGroup(cmd *exec.Cmd, reaped <-chan struct{}) (wait func()) {
 			}
 		}
 		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		waitReaped(reaped)
 	}()
 	return func() { <-done }
+}
+
+// waitReaped waits for a killed command to be waited for, so it's gone, not a
+// zombie, but not for long, as a process in an uninterruptible state stays
+func waitReaped(reaped <-chan struct{}) {
+	select {
+	case <-reaped:
+	case <-time.After(time.Second):
+	}
 }
 
 // overrideEnv returns env with the variables of overrides added, in place of
