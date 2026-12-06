@@ -102,6 +102,7 @@ type TaskContext struct {
 	env      []string
 	workDir  string
 	shell    string
+	become   *Become
 	cmd      string
 	numTasks int
 }
@@ -1439,3 +1440,26 @@ const (
 	Yes
 	Continue
 )
+
+// cmdBecome returns who a command runs as, nil to run it as the user the
+// server is connected as. The command's own setting comes before the task's,
+// then the server's, then the config's. A command that runs on the machine
+// sake runs on, locally or with a tty, never becomes another user: sudo
+// would need a password there, which sake can't give it.
+func (run *Run) cmdBecome(cmd *dao.TaskCmd, task *dao.Task, server *dao.Server) *Become {
+	if cmd.Local || server.Local || cmd.TTY {
+		return nil
+	}
+
+	become, user := dao.ResolveBecome(
+		dao.BecomeSetting{Become: cmd.Become, User: cmd.BecomeUser},
+		dao.BecomeSetting{Become: task.Become, User: task.BecomeUser},
+		dao.BecomeSetting{Become: server.Become, User: server.BecomeUser},
+		dao.BecomeSetting{Become: run.Config.Become, User: run.Config.BecomeUser},
+	)
+	if !become {
+		return nil
+	}
+
+	return &Become{User: user}
+}

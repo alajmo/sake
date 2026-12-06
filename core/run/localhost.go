@@ -96,8 +96,9 @@ func (c *LocalhostClient) Connect(dialer SSHDialFunc, _ bool, _ string, _ uint, 
 	return nil
 }
 
-func (c *LocalhostClient) Run(i int, env []string, workDir string, shell string, cmdStr string) error {
+func (c *LocalhostClient) Run(i int, command Cmd) error {
 	var err error
+	env, workDir, shell, cmdStr := command.Env, command.WorkDir, command.Shell, command.Cmd
 
 	if c.Sessions[i].running {
 		return fmt.Errorf("command already running")

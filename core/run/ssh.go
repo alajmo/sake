@@ -134,7 +134,7 @@ func (c *SSHClient) ConnectWith(
 }
 
 // Run runs a command remotely on c.host.
-func (c *SSHClient) Run(i int, env []string, workDir string, shell string, cmdStr string) error {
+func (c *SSHClient) Run(i int, cmd Cmd) error {
 	// TODO: What to do about these?
 	// if c.Sessions[i].running {
 	// 	return fmt.Errorf("Session already running")
@@ -166,7 +166,7 @@ func (c *SSHClient) Run(i int, env []string, workDir string, shell string, cmdSt
 	}
 
 	// Start the remote command.
-	if err := sess.Start(remoteCmdString(env, workDir, shell, cmdStr)); err != nil {
+	if err := sess.Start(remoteCmdString(cmd.Env, cmd.WorkDir, cmd.Shell, cmd.Cmd, cmd.Become)); err != nil {
 		_ = sess.Close()
 		return err
 	}
@@ -528,10 +528,11 @@ func AsExport(env []string) string {
 
 // remoteCmdString builds the command line run by the remote login shell:
 // changes to workDir (exiting if that fails, so the command never runs in the
-// wrong directory), exports env and runs cmd, passed to shell if one is set.
+// wrong directory), exports env and runs cmd, passed to shell if one is set. If
+// become is set, all of it runs as that user with sudo.
 // The cd comes first so task env (e.g. HOME or CDPATH) can't change where it
 // goes, and CDPATH is cleared so a relative dir isn't looked up elsewhere.
-func remoteCmdString(env []string, workDir string, shell string, cmd string) string {
+func remoteCmdString(env []string, workDir string, shell string, cmd string, become *Become) string {
 	prefix := ""
 
 	if workDir != "" {
@@ -544,11 +545,24 @@ func remoteCmdString(env []string, workDir string, shell string, cmd string) str
 		cmd = shell + " " + shellQuote(cmd)
 	}
 
-	if prefix == "" {
-		return cmd
+	if prefix != "" {
+		cmd = prefix + " " + cmd
 	}
 
-	return prefix + " " + cmd
+	if become != nil {
+		cmd = becomeCmdString(cmd, become)
+	}
+
+	return cmd
+}
+
+// becomeCmdString wraps cmd, the command line as the login shell would run it,
+// to run as become.User with sudo. sudo runs it with sh, so it all runs as that
+// user, with the env of the task and from workDir (a `~` in it is that user's
+// home). sudo -n fails instead of asking for a password. -H sets HOME to the
+// user's home, and the -- ends sudo's options so a user name can't be one.
+func becomeCmdString(cmd string, become *Become) string {
+	return "sudo -n -u " + shellQuote(become.User) + " -H -- sh -c " + shellQuote(cmd)
 }
 
 // quoteRemoteDir quotes dir for the remote shell, leaving a leading `~`

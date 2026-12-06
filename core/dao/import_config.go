@@ -33,6 +33,8 @@ type ConfigResources struct {
 	DefaultTimeout    *uint
 	KnownHostsFile    *string
 	Shell             string
+	Become            *bool
+	BecomeUser        string
 	Imports           []Import
 	Themes            []Theme
 	Specs             []Spec
@@ -199,17 +201,19 @@ func (c *ConfigYAML) parseConfig() (Config, error) {
 
 		if cr.Tasks[i].Cmd != "" {
 			taskCmd := TaskCmd{
-				ID:        cr.Tasks[i].ID,
-				Name:      cr.Tasks[i].Name,
-				Desc:      cr.Tasks[i].Desc,
-				RootDir:   filepath.Dir(cr.Tasks[i].context),
-				LocalDir:  cr.Tasks[i].ResolvedLocalDir(),
-				RemoteDir: cr.Tasks[i].RemoteDir,
-				Cmd:       cr.Tasks[i].Cmd,
-				Local:     cr.Tasks[i].Local,
-				Shell:     cr.Tasks[i].Shell,
-				TTY:       cr.Tasks[i].TTY,
-				Envs:      cr.Tasks[i].Envs,
+				ID:         cr.Tasks[i].ID,
+				Name:       cr.Tasks[i].Name,
+				Desc:       cr.Tasks[i].Desc,
+				RootDir:    filepath.Dir(cr.Tasks[i].context),
+				LocalDir:   cr.Tasks[i].ResolvedLocalDir(),
+				RemoteDir:  cr.Tasks[i].RemoteDir,
+				Cmd:        cr.Tasks[i].Cmd,
+				Local:      cr.Tasks[i].Local,
+				Shell:      cr.Tasks[i].Shell,
+				Become:     cr.Tasks[i].Become,
+				BecomeUser: cr.Tasks[i].BecomeUser,
+				TTY:        cr.Tasks[i].TTY,
+				Envs:       cr.Tasks[i].Envs,
 			}
 			cr.Tasks[i].Tasks = append(cr.Tasks[i].Tasks, taskCmd)
 		} else {
@@ -252,6 +256,9 @@ func (c *ConfigYAML) parseConfig() (Config, error) {
 	if cr.Shell != "" {
 		config.Shell = cr.Shell
 	}
+
+	config.Become = cr.Become
+	config.BecomeUser = cr.BecomeUser
 
 	if cr.KnownHostsFile == nil {
 		home, ok := homeDir()
@@ -369,6 +376,14 @@ func parseConfigFile(path string) (ConfigYAML, error) {
 func (c *ConfigYAML) loadResources(cr *ConfigResources) {
 	if c.Shell != "" {
 		cr.Shell = c.Shell
+	}
+
+	if c.Become != nil {
+		cr.Become = c.Become
+	}
+
+	if c.BecomeUser != "" {
+		cr.BecomeUser = c.BecomeUser
 	}
 
 	if c.DefaultTimeout != nil {

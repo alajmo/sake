@@ -244,6 +244,44 @@ tasks:
         shell: bash # 1
 ```
 
+## Run Commands as Another User
+
+Set `become: true` to run commands on a server as another user with `sudo`, like `become` in Ansible. The user is `become_user`, which defaults to `root`.
+
+`become` and `become_user` can be set in the global scope, the server section or the task section (nested tasks/commands included). `become` and `become_user` are resolved separately, and the first one that's set takes precedence, in the same order as [shell](#change-shell). So a command can turn off `become` of its server with `become: false`, or only change the user.
+
+The user running the task on the server needs `sudo` without a password for the user it becomes, a `NOPASSWD` rule:
+
+```
+# /etc/sudoers.d/sake
+deploy ALL=(ALL) NOPASSWD: ALL
+```
+
+```yaml
+servers:
+  web:
+    host: 192.168.0.10
+    user: deploy
+    become: true # run as root
+
+tasks:
+  update:
+    cmd: apt-get update -y
+
+  who:
+    become_user: www-data # run as www-data
+    cmd: id -un
+
+  who-am-i:
+    become: false # run as deploy
+    cmd: id -un
+```
+
+- The command runs as `sudo -n -u <user> -H -- sh -c '<cmd>'`, with the `env` variables and the `remote_dir` inside the script, so they are the user's and `~` in `remote_dir` is the home directory of the user that is become. `-H` sets `HOME` to that user's home directory. `shell` still runs the command, inside `sh -c`
+- With no passwordless `sudo`, the command fails with sudo's error `sudo: a password is required`
+- `become` doesn't apply to local servers, `local` tasks or `tty` tasks, which run on your machine. It is an error to set `become: true` on one of them, but a `become: true` from a broader scope is ignored for them, so you can set it globally
+- `su` needs a terminal, so run it as an interactive `tty: true` task instead
+
 ## Change Default Behavior of `sake`
 
 `sake` comes with default definitions for `specs`, `targets` and `themes` (see [config reference](config) for their default values). This means when you run `sake list servers` or `sake run <task>` without specifying any spec/target/theme on the command line or in the config, it will use the default definition for those primitives.

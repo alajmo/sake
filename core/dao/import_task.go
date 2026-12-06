@@ -82,6 +82,8 @@ func dfsTask(task *Task, tn *TaskNode, tm map[string]*TaskNode, cycles *[]TaskLi
 			localDir := SelectFirstNonEmpty(ref.LocalDir, task.ResolvedLocalDir(), ref.inherited.LocalDir)
 			remoteDir := SelectFirstNonEmpty(ref.RemoteDir, task.RemoteDir, ref.inherited.RemoteDir)
 			shell := SelectFirstNonEmpty(ref.Shell, task.Shell, ref.inherited.Shell)
+			become := firstBool(ref.Become, task.Become, ref.inherited.Become)
+			becomeUser := SelectFirstNonEmpty(ref.BecomeUser, task.BecomeUser, ref.inherited.BecomeUser)
 
 			// A command defaults to the folder of the config file that has it
 			context := task.context
@@ -98,6 +100,8 @@ func dfsTask(task *Task, tn *TaskNode, tm map[string]*TaskNode, cycles *[]TaskLi
 				LocalDir:     localDir,
 				RemoteDir:    remoteDir,
 				Shell:        shell,
+				Become:       become,
+				BecomeUser:   becomeUser,
 				Cmd:          tn.TaskRefs[i].Cmd,
 				Envs:         envs,
 				Local:        local,
@@ -163,6 +167,8 @@ func dfsTask(task *Task, tn *TaskNode, tm map[string]*TaskNode, cycles *[]TaskLi
 				localDir := SelectFirstNonEmpty(ref.LocalDir, task.ResolvedLocalDir(), ref.inherited.LocalDir, childTask.ResolvedLocalDir())
 				remoteDir := SelectFirstNonEmpty(ref.RemoteDir, task.RemoteDir, ref.inherited.RemoteDir, childTask.RemoteDir)
 				shell := SelectFirstNonEmpty(ref.Shell, task.Shell, ref.inherited.Shell, childTask.Shell)
+				become := firstBool(ref.Become, task.Become, ref.inherited.Become, childTask.Become)
+				becomeUser := SelectFirstNonEmpty(ref.BecomeUser, task.BecomeUser, ref.inherited.BecomeUser, childTask.BecomeUser)
 
 				// TODO: Should task.Register be set here?
 				t := TaskCmd{
@@ -175,6 +181,8 @@ func dfsTask(task *Task, tn *TaskNode, tm map[string]*TaskNode, cycles *[]TaskLi
 					LocalDir:     localDir,
 					RemoteDir:    remoteDir,
 					Shell:        shell,
+					Become:       become,
+					BecomeUser:   becomeUser,
 					Cmd:          childTask.Cmd,
 					Register:     tn.TaskRefs[i].Register,
 					Envs:         envs,
@@ -210,14 +218,18 @@ func dfsTask(task *Task, tn *TaskNode, tm map[string]*TaskNode, cycles *[]TaskLi
 					// after those of the referenced tasks before a.
 					ref := tn.TaskRefs[i]
 					k.inherited = refValues{
-						LocalDir:  SelectFirstNonEmpty(ref.inherited.LocalDir, k.LocalDir, childTask.ResolvedLocalDir()),
-						RemoteDir: SelectFirstNonEmpty(ref.inherited.RemoteDir, k.RemoteDir, childTask.RemoteDir),
-						Shell:     SelectFirstNonEmpty(ref.inherited.Shell, k.Shell, childTask.Shell),
-						Envs:      MergeEnvs(ref.inherited.Envs, k.Envs, childTask.Envs),
+						LocalDir:   SelectFirstNonEmpty(ref.inherited.LocalDir, k.LocalDir, childTask.ResolvedLocalDir()),
+						RemoteDir:  SelectFirstNonEmpty(ref.inherited.RemoteDir, k.RemoteDir, childTask.RemoteDir),
+						Shell:      SelectFirstNonEmpty(ref.inherited.Shell, k.Shell, childTask.Shell),
+						Become:     firstBool(ref.inherited.Become, k.Become, childTask.Become),
+						BecomeUser: SelectFirstNonEmpty(ref.inherited.BecomeUser, k.BecomeUser, childTask.BecomeUser),
+						Envs:       MergeEnvs(ref.inherited.Envs, k.Envs, childTask.Envs),
 					}
 					k.LocalDir = ref.LocalDir
 					k.RemoteDir = ref.RemoteDir
 					k.Shell = ref.Shell
+					k.Become = ref.Become
+					k.BecomeUser = ref.BecomeUser
 					k.Envs = ref.Envs
 					k.context = childTask.context
 

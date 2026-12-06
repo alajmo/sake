@@ -498,6 +498,7 @@ func (run *Run) tableWork(
 	shell := dao.SelectFirstNonEmpty((*r.Cmd).Shell, r.Task.Shell, r.Server.Shell, run.Config.Shell)
 	shell = core.FormatShell(shell)
 	workDir := getWorkDir(r.Cmd.Local || r.Server.Local || r.Cmd.TTY, *r.Cmd, *r.Server)
+	become := run.cmdBecome(r.Cmd, r.Task, r.Server)
 	t := TaskContext{
 		rIndex:  r.i,
 		cIndex:  r.j + 1, // first index (0) is server name
@@ -506,6 +507,7 @@ func (run *Run) tableWork(
 		env:     combinedEnvs,
 		workDir: workDir,
 		shell:   shell,
+		become:  become,
 		cmd:     r.Cmd.Cmd,
 		tty:     r.Cmd.TTY,
 	}
@@ -614,7 +616,7 @@ func runTableCmd(i int, t TaskContext, wg *sync.WaitGroup, stderr io.Writer) (st
 		return buf.String(), bufOut.String(), bufErr.String(), nil
 	}
 
-	err := t.client.Run(i, t.env, t.workDir, t.shell, t.cmd)
+	err := t.client.Run(i, Cmd{Env: t.env, WorkDir: t.workDir, Shell: t.shell, Cmd: t.cmd, Become: t.become})
 	if err != nil {
 		return buf.String(), bufOut.String(), bufErr.String(), &StartError{Err: err}
 	}

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Features
+
+- `become: true` and `become_user: <user>` (default `root`) run commands on a server as another user with `sudo`, in the config, a server, a task and a command, like `become` in Ansible. A command runs as `sudo -n -u <user> -H -- sh -c '<cmd>'`, with its env and `remote_dir` inside, so it needs `sudo` without a password (`NOPASSWD`). `become` and `become_user` are resolved separately in the order of `shell`: the command, the task, the server, then the config. It is ignored for local servers, local tasks and tty tasks, and an error to set `become: true` on one of them
+
 ## 0.18.0
 
 ### Features

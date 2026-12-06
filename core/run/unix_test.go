@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -57,7 +58,7 @@ func startSleeper(t *testing.T, ownProcessGroup bool) (*LocalhostClient, int) {
 	t.Helper()
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	client := &LocalhostClient{Sessions: []LocalSession{{}}, OwnProcessGroup: ownProcessGroup}
-	if err := client.Run(0, nil, "", "sh -c", fmt.Sprintf("sleep 30 & echo $! > %s; wait", pidFile)); err != nil {
+	if err := client.Run(0, Cmd{Shell: "sh -c", Cmd: fmt.Sprintf("sleep 30 & echo $! > %s; wait", pidFile)}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -106,7 +107,7 @@ func TestStopLocalCommands(t *testing.T) {
 	}
 
 	// sake is quitting, so no more commands start
-	if err := client.Run(0, nil, "", "sh -c", "true"); err == nil {
+	if err := client.Run(0, Cmd{Shell: "sh -c", Cmd: "true"}); err == nil {
 		_ = client.Wait(0)
 		t.Error("a command starts after StopLocalCommands")
 	}
@@ -141,7 +142,7 @@ func TestCancelerStopsLocalCommands(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	canceler := NewCanceler()
 	client := &LocalhostClient{Sessions: []LocalSession{{}}, OwnProcessGroup: true, Canceler: canceler}
-	if err := client.Run(0, nil, "", "sh -c", fmt.Sprintf("sleep 30 & echo $! > %s; wait", pidFile)); err != nil {
+	if err := client.Run(0, Cmd{Shell: "sh -c", Cmd: fmt.Sprintf("sleep 30 & echo $! > %s; wait", pidFile)}); err != nil {
 		t.Fatal(err)
 	}
 	var sleep int
@@ -171,7 +172,7 @@ func TestCancelerStopsLocalCommands(t *testing.T) {
 		}
 	}
 
-	if err := client.Run(0, nil, "", "sh -c", "true"); !errors.Is(err, ErrCanceled) {
+	if err := client.Run(0, Cmd{Shell: "sh -c", Cmd: "true"}); !errors.Is(err, ErrCanceled) {
 		if err == nil {
 			_ = client.Wait(0)
 		}
@@ -190,7 +191,7 @@ func TestStopKillsCommandsIgnoringTerm(t *testing.T) {
 		t.Helper()
 		client := &LocalhostClient{Sessions: []LocalSession{{}}, OwnProcessGroup: true, Canceler: canceler}
 		// sleep inherits the ignored SIGTERM
-		if err := client.Run(0, nil, "", "sh -c", "trap '' TERM; sleep 30"); err != nil {
+		if err := client.Run(0, Cmd{Shell: "sh -c", Cmd: "trap '' TERM; sleep 30"}); err != nil {
 			t.Fatal(err)
 		}
 		// Let sh set the trap
@@ -226,7 +227,7 @@ func TestStopKillsCommandsIgnoringTerm(t *testing.T) {
 // A local shell with several flags gets each as its own argument
 func TestLocalShellWithSeveralFlags(t *testing.T) {
 	client := &LocalhostClient{Sessions: []LocalSession{{}}}
-	if err := client.Run(0, nil, "", "sh -e -c", "echo ok"); err != nil {
+	if err := client.Run(0, Cmd{Shell: "sh -e -c", Cmd: "echo ok"}); err != nil {
 		t.Fatal(err)
 	}
 	out, _ := io.ReadAll(client.Stdout(0))
@@ -256,7 +257,7 @@ func TestOverrideEnv(t *testing.T) {
 // A shell with no program fails the command instead of panicking
 func TestLocalShellWithoutProgram(t *testing.T) {
 	client := &LocalhostClient{Sessions: []LocalSession{{}}}
-	if err := client.Run(0, nil, "", "  ", "echo ok"); err == nil {
+	if err := client.Run(0, Cmd{Shell: "  ", Cmd: "echo ok"}); err == nil {
 		_ = client.Wait(0)
 		t.Fatal("a command started with a blank shell")
 	}
@@ -271,7 +272,7 @@ func TestLocalShellQuotedPathWithSpaces(t *testing.T) {
 	}
 
 	client := &LocalhostClient{Sessions: []LocalSession{{}}}
-	if err := client.Run(0, nil, "", "sh '"+script+"'", "hi"); err != nil {
+	if err := client.Run(0, Cmd{Shell: "sh '" + script + "'", Cmd: "hi"}); err != nil {
 		t.Fatal(err)
 	}
 	out, _ := io.ReadAll(client.Stdout(0))
@@ -349,5 +350,42 @@ func TestProxyCommandIgnoringSIGTERMIsKilled(t *testing.T) {
 	// No polling: the command is gone when the cleanup returns
 	if process, _ := os.FindProcess(pid); process.Signal(syscall.Signal(0)) == nil {
 		t.Error("the ProxyCommand is still running after CleanupClients")
+	}
+}
+
+// A fake sudo checks that the quoting of a become command survives the login
+// shell and sudo's sh, with quotes in the env, the directory and the command.
+func TestBecomeCmdStringRuns(t *testing.T) {
+	bin := t.TempDir()
+	log := filepath.Join(bin, "sudo.log")
+	fake := "#!/bin/sh\nprintf '%s\\n' \"$*\" > " + log + "\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "sudo"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	dir := filepath.Join(t.TempDir(), "it's a dir")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, shell := range []string{"", "bash -c", "sh -e -c"} {
+		line := remoteCmdString([]string{"FOO=it's \"q\" $HOME"}, dir, shell, `printf '%s|%s\n' "$FOO" "$(pwd)"`, &Become{User: "deploy"})
+		out, err := exec.Command("sh", "-c", line).CombinedOutput()
+		if err != nil {
+			t.Fatalf("shell %q: %v: %s", shell, err, out)
+		}
+		want := "it's \"q\" $HOME|" + dir + "\n"
+		if string(out) != want {
+			t.Errorf("shell %q: got %q, want %q", shell, out, want)
+		}
+	}
+
+	got, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(got), "-n -u deploy -H -- sh -c ") {
+		t.Errorf("sudo got %q", got)
 	}
 }

@@ -35,6 +35,13 @@ disable_verify_host: false
 # For instance: bash -c
 shell: bash
 
+# Run commands as another user with sudo, over ssh. It needs passwordless sudo for that user
+# (a NOPASSWD sudoers rule). It doesn't apply to local servers, local tasks or tty tasks [optional]
+become: true
+
+# The user to become when become is true. It defaults to root [optional]
+become_user: root
+
 # List of Servers
 servers:
  # Server name [required]
@@ -72,6 +79,12 @@ servers:
 
    # Shell used for commands [optional]
    shell: bash
+
+   # Run commands as another user with sudo, overrides the config's become [optional]
+   become: true
+
+   # The user to become, overrides the config's become_user [optional]
+   become_user: deploy
 
    # Run on localhost [optional]
    local: false
@@ -386,6 +399,12 @@ tasks:
    # Shell used for commands [optional]
    shell: bash
 
+   # Run the commands of the task as another user with sudo, overrides the server's become [optional]
+   become: true
+
+   # The user to become, overrides the server's become_user [optional]
+   become_user: deploy
+
    # Each task can only define:
    # - a single cmd
    # - or a single task reference
@@ -407,6 +426,8 @@ tasks:
        ignore_errors: true
        remote_dir: /tmp
        shell: bash
+       become: false
+       become_user: deploy
        env:
          foo: bar
 

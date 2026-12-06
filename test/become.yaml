@@ -1,0 +1,80 @@
+# Used by the become integration tests. The mock servers' user `test` can sudo
+# to any user without a password.
+disable_verify_host: true
+
+servers:
+  localhost:
+    host: localhost
+    local: true
+
+  server-1:
+    host: 172.24.2.2
+    user: test
+    remote_dir: /home/test
+    identity_file: keys/id_ed25519_pem
+    password: testing
+
+env:
+  NO_COLOR: true
+
+specs:
+  default:
+    output: text
+    strategy: linear
+
+themes:
+  default:
+    text:
+      prefix: "{{ .Host }}"
+
+tasks:
+  whoami:
+    desc: not become
+    target:
+      servers: [server-1]
+    cmd: id -un
+
+  become:
+    desc: become root
+    become: true
+    target:
+      servers: [server-1]
+    rdir: /tmp
+    env:
+      QUOTE: it's "quoted" $HOME
+    cmd: |
+      id -un
+      pwd
+      echo "$QUOTE"
+      echo "$HOME"
+
+  become-user:
+    desc: become another user
+    target:
+      servers: [server-1]
+    tasks:
+      - name: as test, from the task
+        become: true
+        become_user: test
+        cmd: id -un
+
+      - name: as root
+        become: true
+        cmd: id -un
+
+  become-off:
+    desc: turned off for a command
+    become: true
+    target:
+      servers: [server-1]
+    tasks:
+      - cmd: id -un
+      - cmd: id -un
+        become: false
+
+  become-local:
+    desc: become is ignored on local servers
+    become: true
+    target:
+      servers: [localhost]
+    cmd: echo ran locally

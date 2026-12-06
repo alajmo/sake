@@ -1,0 +1,11 @@
+Index: 53
+Name: Become ignored on a local server
+Cmd: export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go -c ../become.yaml run become-local -q
+WantErr: false
+
+---
+
+localhost | ran locally
+                                                                    
+ localhost      ok=1  unreachable=0  ignored=0  failed=0  skipped=0 
+

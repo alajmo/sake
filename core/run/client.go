@@ -8,7 +8,7 @@ import (
 
 type Client interface {
 	Connect(SSHDialFunc, bool, string, uint, *sync.Mutex) *ErrConnect
-	Run(int, []string, string, string, string) error
+	Run(int, Cmd) error
 	Wait(int) error
 	Close(int) error
 	Stderr(int) io.Reader
@@ -17,6 +17,22 @@ type Client interface {
 	GetName() string
 	Prefix() (string, string, string, uint16)
 	Connected() bool
+}
+
+// Cmd is a command for a client to run
+type Cmd struct {
+	Env     []string
+	WorkDir string
+	Shell   string
+	Cmd     string
+	// Become runs the command as another user, with sudo. It's nil for the
+	// user the client connected as, and a local client ignores it.
+	Become *Become
+}
+
+// Become is the user to run a command as
+type Become struct {
+	User string
 }
 
 type ErrConnect struct {

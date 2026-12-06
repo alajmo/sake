@@ -71,6 +71,8 @@ type Config struct {
 	DisableVerifyHost bool
 	KnownHostsFile    string
 	Shell             string
+	Become            *bool
+	BecomeUser        string
 	Envs              []string
 	Themes            []Theme
 	Specs             []Spec
@@ -97,6 +99,8 @@ type ConfigYAML struct {
 	DefaultTimeout    *uint     `yaml:"default_timeout"`
 	KnownHostsFile    *string   `yaml:"known_hosts_file"`
 	Shell             string    `yaml:"shell"`
+	Become            *bool     `yaml:"become"`
+	BecomeUser        string    `yaml:"become_user"`
 	Import            yaml.Node `yaml:"import"`
 	Env               yaml.Node `yaml:"env"`
 	Themes            yaml.Node `yaml:"themes"`

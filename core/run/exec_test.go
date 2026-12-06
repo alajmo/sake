@@ -43,13 +43,13 @@ func TestWorkDir(t *testing.T) {
 func TestRemoteCmdString(t *testing.T) {
 	env := []string{"S_NAME=web", "FOO=it's"}
 
-	test.CheckEqS(t, remoteCmdString(nil, "", "", "ls"), "ls")
-	test.CheckEqS(t, remoteCmdString(nil, "", "bash -c", "echo 'a   b'"), `bash -c 'echo '\''a   b'\'''`)
-	test.CheckEqS(t, remoteCmdString(env, "", "bash -c", "pwd"), `export S_NAME='web';export FOO='it'\''s'; bash -c 'pwd'`)
-	test.CheckEqS(t, remoteCmdString(env, "/opt/my app", "bash -c", "pwd"), `CDPATH= cd -- '/opt/my app' || exit 1;export S_NAME='web';export FOO='it'\''s'; bash -c 'pwd'`)
-	test.CheckEqS(t, remoteCmdString(nil, "logs", "", "pwd"), `CDPATH= cd -- 'logs' || exit 1; pwd`)
-	test.CheckEqS(t, remoteCmdString(nil, "-dir", "", "pwd"), `CDPATH= cd -- '-dir' || exit 1; pwd`)
-	test.CheckEqS(t, remoteCmdString(nil, "~", "", "pwd"), `CDPATH= cd -- ~ || exit 1; pwd`)
+	test.CheckEqS(t, remoteCmdString(nil, "", "", "ls", nil), "ls")
+	test.CheckEqS(t, remoteCmdString(nil, "", "bash -c", "echo 'a   b'", nil), `bash -c 'echo '\''a   b'\'''`)
+	test.CheckEqS(t, remoteCmdString(env, "", "bash -c", "pwd", nil), `export S_NAME='web';export FOO='it'\''s'; bash -c 'pwd'`)
+	test.CheckEqS(t, remoteCmdString(env, "/opt/my app", "bash -c", "pwd", nil), `CDPATH= cd -- '/opt/my app' || exit 1;export S_NAME='web';export FOO='it'\''s'; bash -c 'pwd'`)
+	test.CheckEqS(t, remoteCmdString(nil, "logs", "", "pwd", nil), `CDPATH= cd -- 'logs' || exit 1; pwd`)
+	test.CheckEqS(t, remoteCmdString(nil, "-dir", "", "pwd", nil), `CDPATH= cd -- '-dir' || exit 1; pwd`)
+	test.CheckEqS(t, remoteCmdString(nil, "~", "", "pwd", nil), `CDPATH= cd -- ~ || exit 1; pwd`)
 }
 
 func TestQuoteRemoteDir(t *testing.T) {
@@ -100,4 +100,44 @@ func TestParseTaskThemeFlag(t *testing.T) {
 
 	parsed = parseTask(t, task, config, core.RunFlags{Theme: "other"}, core.SetRunFlags{Theme: true})
 	test.CheckEqS(t, parsed.Theme.Name, "other")
+}
+
+func TestBecomeCmdString(t *testing.T) {
+	root := &Become{User: "root"}
+	env := []string{"FOO=it's"}
+
+	test.CheckEqS(t, remoteCmdString(nil, "", "", "id -un", root), `sudo -n -u 'root' -H -- sh -c 'id -un'`)
+	test.CheckEqS(t, remoteCmdString(nil, "", "bash -c", "echo 'a'", root), `sudo -n -u 'root' -H -- sh -c 'bash -c '\''echo '\''\'\'''\''a'\''\'\'''\'''\'''`)
+	test.CheckEqS(t, remoteCmdString(env, "/opt/app", "", "pwd", &Become{User: "deploy"}), `sudo -n -u 'deploy' -H -- sh -c 'CDPATH= cd -- '\''/opt/app'\'' || exit 1;export FOO='\''it'\''\'\'''\''s'\''; pwd'`)
+	// A user can't be read as an option
+	test.CheckEqS(t, remoteCmdString(nil, "", "", "id", &Become{User: "-s"}), `sudo -n -u '-s' -H -- sh -c 'id'`)
+}
+
+func TestResolveBecomeAndCmdBecome(t *testing.T) {
+	yes, no := core.Ptr(true), core.Ptr(false)
+	run := &Run{}
+
+	check := func(name string, cmd dao.TaskCmd, task dao.Task, server dao.Server, cfg dao.Config, want *Become) {
+		t.Helper()
+		run.Config = cfg
+		got := run.cmdBecome(&cmd, &task, &server)
+		if (got == nil) != (want == nil) || (got != nil && *got != *want) {
+			t.Errorf("%s: got %v, want %v", name, got, want)
+		}
+	}
+
+	check("off by default", dao.TaskCmd{}, dao.Task{}, dao.Server{}, dao.Config{}, nil)
+	check("config", dao.TaskCmd{}, dao.Task{}, dao.Server{}, dao.Config{Become: yes}, &Become{User: "root"})
+	check("server user", dao.TaskCmd{}, dao.Task{}, dao.Server{Become: yes, BecomeUser: "deploy"}, dao.Config{}, &Become{User: "deploy"})
+	check("config user, server become", dao.TaskCmd{}, dao.Task{}, dao.Server{Become: yes}, dao.Config{BecomeUser: "ops"}, &Become{User: "ops"})
+	check("user without become", dao.TaskCmd{}, dao.Task{}, dao.Server{BecomeUser: "deploy"}, dao.Config{}, nil)
+	check("task over server", dao.TaskCmd{}, dao.Task{Become: no}, dao.Server{Become: yes}, dao.Config{}, nil)
+	check("command over task", dao.TaskCmd{Become: yes, BecomeUser: "a"}, dao.Task{Become: no, BecomeUser: "b"}, dao.Server{}, dao.Config{}, &Become{User: "a"})
+	check("command turns off", dao.TaskCmd{Become: no}, dao.Task{Become: yes}, dao.Server{Become: yes}, dao.Config{Become: yes}, nil)
+	check("command changes only user", dao.TaskCmd{BecomeUser: "x"}, dao.Task{}, dao.Server{Become: yes}, dao.Config{}, &Become{User: "x"})
+
+	// Local and tty commands run on this machine, and are never become
+	check("local cmd", dao.TaskCmd{Local: true}, dao.Task{}, dao.Server{}, dao.Config{Become: yes}, nil)
+	check("local server", dao.TaskCmd{}, dao.Task{}, dao.Server{Local: true, Become: yes}, dao.Config{}, nil)
+	check("tty", dao.TaskCmd{TTY: true}, dao.Task{}, dao.Server{Become: yes}, dao.Config{}, nil)
 }
