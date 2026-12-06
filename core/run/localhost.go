@@ -3,8 +3,6 @@ package run
 import (
 	"errors"
 	"fmt"
-	"github.com/alajmo/sake/core"
-	"github.com/alajmo/sake/core/dao"
 	"io"
 	"io/fs"
 	"os"
@@ -12,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/alajmo/sake/core"
+	"github.com/alajmo/sake/core/dao"
 )
 
 // Client is a wrapper over the SSH connection/Sessions.

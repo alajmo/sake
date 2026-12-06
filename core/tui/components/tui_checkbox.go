@@ -1,8 +1,9 @@
 package components
 
 import (
-	"github.com/alajmo/sake/core/tui/misc"
 	"github.com/rivo/tview"
+
+	"github.com/alajmo/sake/core/tui/misc"
 )
 
 // Checkbox creates a styled checkbox component for checked. onChange is

@@ -13,8 +13,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/alajmo/sake/core/dao"
 	"golang.org/x/sys/unix"
+
+	"github.com/alajmo/sake/core/dao"
 )
 
 // func SSHToServer(host string, user string, port uint16, bastion string, disableVerifyHost bool, knownHostFile string) error {

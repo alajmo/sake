@@ -4,8 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/alajmo/sake/core/tui/misc"
 	"github.com/rivo/tview"
+
+	"github.com/alajmo/sake/core/tui/misc"
 )
 
 type Shortcut struct {

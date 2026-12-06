@@ -6,9 +6,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/alajmo/sake/core"
 	"github.com/jedib0t/go-pretty/v6/text"
 	"gopkg.in/yaml.v3"
+
+	"github.com/alajmo/sake/core"
 )
 
 type Import struct {

@@ -4,7 +4,6 @@ import (
 	"testing"
 )
 
-
 func IsError(t *testing.T, err error) {
 	if err == nil {
 		t.Fatalf("%q", err)

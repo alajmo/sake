@@ -3,12 +3,13 @@ package views
 import (
 	"cmp"
 
+	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
+
 	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
 	"github.com/alajmo/sake/core/tui/components"
 	"github.com/alajmo/sake/core/tui/misc"
-	"github.com/gdamore/tcell/v2"
-	"github.com/rivo/tview"
 )
 
 // TSpec holds the run options of the Options view. The view shows the spec of

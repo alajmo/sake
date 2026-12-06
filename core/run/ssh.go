@@ -3,8 +3,8 @@ package run
 import (
 	"bufio"
 	"cmp"
-	"crypto/sha1"
 	"context"
+	"crypto/sha1"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -566,7 +566,8 @@ func quoteRemoteDir(dir string) string {
 }
 
 // shellQuote wraps a value in single quotes for safe use in a POSIX shell,
-// escaping any embedded single quotes as '\''.
+// escaping each embedded single quote as a quote, a backslash, a quote and a
+// quote.
 func shellQuote(s string) string {
 	return `'` + strings.ReplaceAll(s, `'`, `'\''`) + `'`
 }
