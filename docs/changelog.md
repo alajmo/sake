@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.18.0
+
 ### Features
 
 - An Overview button in the TUI, next to Help, shows the config files that are read (the config, the user config, the imports and the ssh config), the shell, and how many servers, tasks, tags, specs, targets, themes and env variables there are
