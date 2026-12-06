@@ -42,6 +42,10 @@ type TServer struct {
 	ServerTagsSelected   map[string]bool
 	serverTagFilterValue *string
 
+	// The titles of the panes, without the number of items
+	serverTitleName string
+	tagTitleName    string
+
 	// Misc
 	Emitter *misc.EventEmitter
 }
@@ -81,13 +85,13 @@ func CreateServersData(
 		s.ServerTagsSelected[tag] = false
 	}
 
-	title := ""
 	if showTitle && prefixNumber > 0 {
-		title = fmt.Sprintf("[%d] Servers (%d)", prefixNumber, len(servers))
+		s.serverTitleName = fmt.Sprintf("[%d] Servers", prefixNumber)
 		prefixNumber += 1
 	} else if showTitle {
-		title = fmt.Sprintf("Servers (%d)", len(servers))
+		s.serverTitleName = "Servers"
 	}
+	title := paneTitle(s.serverTitleName, len(servers), len(servers))
 
 	rows, ids := s.getTableRows()
 	serverTable := s.CreateServersTable(selectEnabled, title, headers, rows, ids)
@@ -98,14 +102,13 @@ func CreateServersData(
 	s.ServerTreeView = serverTree
 
 	if showTags {
-		tagTitle := ""
 		if showTitle && prefixNumber > 0 {
-			tagTitle = fmt.Sprintf("[%d] Tags (%d)", prefixNumber, len(serverTags))
+			s.tagTitleName = fmt.Sprintf("[%d] Tags", prefixNumber)
 		} else {
-			tagTitle = fmt.Sprintf("Tags (%d)", len(serverTags))
+			s.tagTitleName = "Tags"
 		}
 
-		tagsList := s.CreateServersTagsList(tagTitle)
+		tagsList := s.CreateServersTagsList(paneTitle(s.tagTitleName, len(serverTags), len(serverTags)))
 		s.TagView = tagsList
 	}
 
@@ -540,6 +543,10 @@ func (s *TServer) filterServers() {
 	}
 	s.ServersFiltered = finalServers
 
+	title := paneTitle(s.serverTitleName, len(s.ServersFiltered), len(s.Servers))
+	s.ServerTableView.SetTitle(title)
+	s.ServerTreeView.SetTitle(title)
+
 	// Table
 	rows, ids := s.getTableRows()
 	s.ServerTableView.Update(s.Headers, rows, ids)
@@ -563,6 +570,7 @@ func (s *TServer) filterTags() {
 	}
 	s.ServerTagsFiltered = finalTags
 	s.TagView.Update(s.ServerTagsFiltered)
+	s.TagView.SetTitle(paneTitle(s.tagTitleName, len(s.ServerTagsFiltered), len(s.ServerTags)))
 }
 
 func (s *TServer) selectAllServers() {

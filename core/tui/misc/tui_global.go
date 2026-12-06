@@ -25,6 +25,7 @@ var TaskBtn *tview.Button
 var RunBtn *tview.Button
 var ExecBtn *tview.Button
 var HelpBtn *tview.Button
+var OverviewBtn *tview.Button
 
 // Last focus per page
 var ServersLastFocus *tview.Primitive

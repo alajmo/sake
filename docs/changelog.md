@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Features
+
+- An Overview button in the TUI, next to Help, shows the config files that are read (the config, the user config, the imports and the ssh config), the shell, and how many servers, tasks, tags, specs, targets, themes and env variables there are
+- The panes of the TUI show how many items a filter leaves, out of how many there are: `Servers (3/10)`. They showed the number of all items
+
 ## 0.17.0
 
 ### Features
