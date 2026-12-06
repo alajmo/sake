@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -1347,19 +1348,25 @@ Host *
 		t.Fatal(err)
 	}
 	servers := []dao.Server{
-		{Name: "behind", Host: "behind", Port: 22, User: "test"},
+		{Name: "behind", Host: "behind", Port: 2222, User: "test"},
 		{Name: "direct", Host: "direct", Port: 22, User: "test"},
 		{Name: "broken", Host: "broken", Port: 22, User: "test"},
 	}
-	errConnects, err := ParseServers(&sshConfig, &servers, &core.RunFlags{}, "inventory")
+	errConnects, err := ParseServers(&sshConfig, &servers, &core.RunFlags{User: "flag"}, "inventory")
 	if err != nil {
 		t.Fatal(err)
 	}
 
+	// A hop that sets no user or port is on port 22 and the local user's, as
+	// in ssh, not the server's, nor --user's
+	local, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := []dao.Bastion{
 		{Host: "10.0.0.1", User: "j1", Port: 2201},
 		{Host: "10.0.0.2", User: "admin", Port: 2202},
-		{Host: "10.0.0.3", User: "test", Port: 22},
+		{Host: "10.0.0.3", User: local.Username, Port: 22},
 		{Host: "10.0.0.1", User: "j1", Port: 2201},
 	}
 	got := servers[0].Bastions
@@ -1373,6 +1380,10 @@ Host *
 	}
 	if got[0].IdentityFile == nil || *got[0].IdentityFile != jumpKey || got[0].PubFile == nil {
 		t.Errorf("jump1 has IdentityFile %v, want %s with its .pub", got[0].IdentityFile, jumpKey)
+	}
+	// ssh gets the alias, to apply the section itself
+	if got[0].Alias != "jump1" || got[2].Alias != "10.0.0.3" {
+		t.Errorf("the bastions' aliases are %q and %q, want jump1 and 10.0.0.3", got[0].Alias, got[2].Alias)
 	}
 	if got[1].IdentityFile != nil {
 		t.Errorf("jump2 has IdentityFile %s, want none", *got[1].IdentityFile)
@@ -1391,6 +1402,10 @@ Host *
 		{Host: "jump2", User: "buser", Port: 2200},
 		{Host: "jump1", User: "buser", Port: 2200},
 	}}}
+	// ... but a user and port it writes win over its section's
+	servers = append(servers, dao.Server{Name: "written", Host: "10.0.0.8", Port: 22, User: "test", Bastions: []dao.Bastion{
+		{Host: "jump1", User: "bob", Port: 2210, UserSet: true, PortSet: true},
+	}})
 	if _, err := ParseServers(&sshConfig, &servers, &core.RunFlags{}, "inventory"); err != nil {
 		t.Fatal(err)
 	}
@@ -1398,6 +1413,9 @@ Host *
 		if got := servers[0].Bastions[i]; got.Host != want.Host || got.User != want.User || got.Port != want.Port {
 			t.Errorf("sake's bastion %d is %s@%s:%d, want %s@%s:%d", i, got.User, got.Host, got.Port, want.User, want.Host, want.Port)
 		}
+	}
+	if got := servers[1].Bastions[0]; got.Host != "10.0.0.1" || got.User != "bob" || got.Port != 2210 {
+		t.Errorf("the bastion with a written user and port is %s@%s:%d, want bob@10.0.0.1:2210", got.User, got.Host, got.Port)
 	}
 }
 
@@ -1475,5 +1493,64 @@ func TestParseServersIdentityFileFlagReplacesPubFile(t *testing.T) {
 		if got := servers[0].PubFile; (got == nil) != (want == nil) || (got != nil && *got != *want) {
 			t.Errorf("with --identity-file %s the .pub file is %v, want %v", file, got, want)
 		}
+	}
+}
+
+// ssh gets a bastion by its alias, so it applies the bastion's own section
+func TestJumpHosts(t *testing.T) {
+	got := jumpHosts([]dao.Bastion{
+		{User: "j1", Host: "10.0.0.1", Alias: "jump1", Port: 2201},
+		{User: "u", Host: "host", Port: 22},
+	})
+	if want := "j1@jump1:2201,u@host:22"; got != want {
+		t.Errorf("jumpHosts is %q, want %q", got, want)
+	}
+}
+
+// A bastion whose agent can't be reached still connects with its own
+// IdentityFile, where the server uses its agent. Without it, the server is
+// unreachable, and the reason has the agent of the server and of its bastion
+// when both fail.
+func TestSetClientsBastionAgentFailure(t *testing.T) {
+	_, serverPub, serverPriv := writeKey(t, "")
+	startAgent(t, serverPriv)
+	bastionKey, bastionPub, _ := writeKey(t, "")
+	bastionPubFile := writePubFile(t, bastionKey, bastionPub)
+	bastionPort := startSSHServer(t, bastionPub)
+	serverPort := startSSHServer(t, serverPub)
+	deadBastion := filepath.Join(t.TempDir(), "bastion.sock")
+	deadServer := filepath.Join(t.TempDir(), "server.sock")
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+
+	connect := func(server dao.Server) (*Run, []ErrConnect) {
+		t.Helper()
+		runner := &Run{Servers: []dao.Server{server}, Task: task, Config: dao.Config{DefaultTimeout: 5, DisableVerifyHost: true}, NoPrompt: true, Canceler: NewCanceler()}
+		unreachable, err := runner.SetClients(task, &core.RunFlags{}, 2, make(chan Client, 2), make(chan ErrConnect, 2))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(runner.CleanupClients)
+		return runner, unreachable
+	}
+	server := func(bastion dao.Bastion) dao.Server {
+		bastion.Host, bastion.Port, bastion.User, bastion.IdentityAgent = "127.0.0.1", bastionPort, "test", deadBastion
+		return dao.Server{Name: "behind", Host: "127.0.0.1", Port: serverPort, User: "test", Bastions: []dao.Bastion{bastion}}
+	}
+
+	runner, unreachable := connect(server(dao.Bastion{IdentityFile: &bastionKey, PubFile: bastionPubFile}))
+	if _, ok := runner.RemoteClients["behind"]; !ok {
+		t.Errorf("the server isn't reachable with its bastion's IdentityFile: %+v", unreachable)
+	}
+
+	_, unreachable = connect(server(dao.Bastion{}))
+	if len(unreachable) != 1 || !strings.Contains(unreachable[0].Reason, deadBastion) {
+		t.Errorf("unreachable servers are %+v, want behind, with its bastion's agent", unreachable)
+	}
+
+	broken := server(dao.Bastion{})
+	broken.IdentityAgent = deadServer
+	_, unreachable = connect(broken)
+	if len(unreachable) != 1 || !strings.Contains(unreachable[0].Reason, deadServer) || !strings.Contains(unreachable[0].Reason, deadBastion) {
+		t.Errorf("unreachable servers are %+v, want behind, with both agents", unreachable)
 	}
 }

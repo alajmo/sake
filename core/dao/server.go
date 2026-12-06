@@ -52,6 +52,13 @@ type Bastion struct {
 	Host string
 	User string
 	Port uint16
+	// The host as written, before its ssh config section replaced it with its
+	// HostName, which ssh resolves itself, "" if not resolved
+	Alias string
+	// Whether the user and port are written, which win over the ssh config
+	// section's, instead of the server's
+	UserSet bool
+	PortSet bool
 	// The IdentityAgent of the bastion's own host in the user's ssh config,
 	// "" if not set
 	IdentityAgent string
@@ -223,10 +230,13 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 				continue
 			}
 
+			userSet, portSet := core.HostSets(serverYAML.Bastion)
 			bastions = append(bastions, Bastion{
-				User: bUser,
-				Host: bHost,
-				Port: bPort,
+				User:    bUser,
+				Host:    bHost,
+				Port:    bPort,
+				UserSet: userSet,
+				PortSet: portSet,
 			})
 		case "bastions":
 			for _, bastionStr := range serverYAML.Bastions {
@@ -236,10 +246,13 @@ func (c *ConfigYAML) ParseServersYAML() ([]Server, []ResourceErrors[Server]) {
 					continue
 				}
 
+				userSet, portSet := core.HostSets(bastionStr)
 				bastions = append(bastions, Bastion{
-					User: bUser,
-					Host: bHost,
-					Port: bPort,
+					User:    bUser,
+					Host:    bHost,
+					Port:    bPort,
+					UserSet: userSet,
+					PortSet: portSet,
 				})
 
 			}

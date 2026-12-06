@@ -21,6 +21,24 @@ func checkEqHost(t *testing.T, hostname string, defaultUser string, defaultPort 
 	}
 }
 
+func TestHostSets(t *testing.T) {
+	for hostname, want := range map[string][2]bool{
+		"host":                    {false, false},
+		"user@host":               {true, false},
+		"host:22":                 {false, true},
+		"user@host.com:22":        {true, true},
+		"ssh://user@host:22":      {true, true},
+		"[2001::10]:22":           {false, true},
+		"user@[2001::10]":         {true, false},
+		"2001:3984:3989::10":      {false, false},
+		"user@2001:3984:3989::10": {true, false},
+	} {
+		if user, port := HostSets(hostname); user != want[0] || port != want[1] {
+			t.Errorf("HostSets(%q) = %v, %v, want %v, %v", hostname, user, port, want[0], want[1])
+		}
+	}
+}
+
 func TestParseHostName(t *testing.T) {
 	// IPv4
 	checkEqHost(t, "192.168.0.1", "test", 33, "192.168.0.1", "test", 33)

@@ -2,6 +2,7 @@ package run
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -567,6 +568,17 @@ func quoteRemoteDir(dir string) string {
 // escaping any embedded single quotes as '\''.
 func shellQuote(s string) string {
 	return `'` + strings.ReplaceAll(s, `'`, `'\''`) + `'`
+}
+
+// jumpHosts returns the bastions as ssh's -J takes them. A bastion is given
+// by its alias, not its HostName, so ssh applies the bastion's own ssh config
+// section, like its IdentityFile and IdentityAgent.
+func jumpHosts(bastions []dao.Bastion) string {
+	jumpHosts := []string{}
+	for _, bastion := range bastions {
+		jumpHosts = append(jumpHosts, fmt.Sprintf("%s@%s:%d", bastion.User, cmp.Or(bastion.Alias, bastion.Host), bastion.Port))
+	}
+	return strings.Join(jumpHosts, ",")
 }
 
 // agentSocket returns the socket of the ssh-agent for server's IdentityAgent

@@ -10,6 +10,7 @@ import (
 	"math"
 	"net"
 	"os"
+	"os/user"
 	"slices"
 	"strconv"
 	"strings"
@@ -506,35 +507,45 @@ func (run *Run) SetClients(
 		if server.Local {
 			continue
 		}
+		// Without its agent a server still connects with its identity file
+		// or password, as with ssh. With neither it's unreachable, and the
+		// other servers still run.
+		var reason error
+		ownAuth := server.IdentityFile != nil || server.Password != nil
+		unusable := false
+
 		var err error
 		signers.agents[server.Name], err = openAgent(server)
+		if err != nil {
+			reason = err
+			unusable = !ownAuth
+		}
 
-		// A bastion uses the agent of its own host in the ssh config, as
-		// with ssh, and it can't connect without it if the server has no
-		// identity file or password, which the bastions also use
+		// A bastion uses the agent of its own host in the ssh config, as with
+		// ssh. Without it, it still connects with its own IdentityFile, or the
+		// server's identity file or password, which the bastions also use.
 		for _, bastion := range server.Bastions {
 			keys, bastionErr := openAgent(dao.Server{Host: bastion.Host, User: bastion.User, Port: bastion.Port, IdentityAgent: bastion.IdentityAgent})
 			signers.bastions[server.Name] = append(signers.bastions[server.Name], keys)
-			if bastionErr != nil && err == nil {
-				err = fmt.Errorf("bastion %s: %w", net.JoinHostPort(bastion.Host, fmt.Sprint(bastion.Port)), bastionErr)
+			if bastionErr != nil {
+				reason = appendReason(reason, fmt.Errorf("bastion %s: %w", net.JoinHostPort(bastion.Host, fmt.Sprint(bastion.Port)), bastionErr))
+				if bastion.IdentityFile == nil && !ownAuth {
+					unusable = true
+				}
 			}
 		}
 
-		if err != nil {
-			serverAgentErrs[server.Name] = err
+		if reason != nil {
+			serverAgentErrs[server.Name] = reason
 		}
-
-		// Without its agent a server still connects with its identity file
-		// or password, as with ssh. With neither, it's unreachable, and the
-		// other servers still run.
-		if err != nil && server.IdentityFile == nil && server.Password == nil {
+		if unusable {
 			skipRemote[server.Name] = true
 			noSigner = append(noSigner, ErrConnect{
 				Name:   server.Name,
 				User:   server.User,
 				Host:   server.Host,
 				Port:   server.Port,
-				Reason: err.Error(),
+				Reason: reason.Error(),
 			})
 		}
 	}
@@ -560,7 +571,7 @@ func (run *Run) SetClients(
 			signers.agents[name] = signers.bastions[server.Name][j]
 			b := dao.Server{Name: name, Host: bastion.Host, User: bastion.User, Port: bastion.Port, IdentityFile: bastion.IdentityFile, PubFile: bastion.PubFile}
 			if err := populateSigners(run.Canceler.Context(), b, &signers, run.NoPrompt); err != nil {
-				bastionKeyErrs[server.Name] = fmt.Errorf("bastion %s: %w", net.JoinHostPort(bastion.Host, fmt.Sprint(bastion.Port)), err)
+				bastionKeyErrs[server.Name] = appendReason(bastionKeyErrs[server.Name], fmt.Errorf("bastion %s: %w", net.JoinHostPort(bastion.Host, fmt.Sprint(bastion.Port)), err))
 			}
 		}
 
@@ -643,6 +654,15 @@ func (run *Run) SetClients(
 	return unreachable, nil
 }
 
+// appendReason adds an error to the reason a server is unreachable, so each
+// one is shown, not only the first
+func appendReason(reason, err error) error {
+	if reason == nil {
+		return err
+	}
+	return fmt.Errorf("%w; %w", reason, err)
+}
+
 // resolveBastion gives a bastion the settings of its own section in the ssh
 // config, found by its host as written, as ssh does for a jump host: the
 // HostName, the User and Port unless the bastion sets them itself, and the
@@ -664,6 +684,14 @@ func resolveBastion(sshConfig *core.SSHConfig, bastion dao.Bastion, explicitUser
 	if section.HostName != "" {
 		bastion.Host = hostNameAsWritten(section.HostName, alias)
 	}
+	bastion.Alias = alias
+
+	// As in ssh, the local user logs in to a bastion with no other user
+	if bastion.User == "" {
+		if u, err := user.Current(); err == nil {
+			bastion.User = u.Username
+		}
+	}
 
 	bastion.IdentityAgent = sshConfig.IdentityAgentFor(core.SSHTarget{Host: alias, HostName: section.HostName, User: bastion.User})
 
@@ -684,20 +712,6 @@ func resolveBastion(sshConfig *core.SSHConfig, bastion dao.Bastion, explicitUser
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
-}
-
-// hopSets reports whether a ProxyJump hop, [user@]host[:port], sets its user
-// and its port, which then win over the alias's section, as in ssh
-func hopSets(hop string) (user bool, port bool) {
-	host := strings.TrimPrefix(hop, "ssh://")
-	if at := strings.LastIndex(host, "@"); at != -1 {
-		user = true
-		host = host[at+1:]
-	}
-	if strings.HasPrefix(host, "[") {
-		return user, strings.Contains(host, "]:")
-	}
-	return user, strings.Count(host, ":") == 1
 }
 
 // hostNameAsWritten returns the host as written in sake or the ssh config if
@@ -789,13 +803,15 @@ func ParseServers(
 		var bastionErr error
 		if proxyJump := serv.ProxyJump; proxyJump != "" && !strings.EqualFold(proxyJump, "none") && len((*servers)[i].Bastions) == 0 {
 			for _, hop := range strings.Split(proxyJump, ",") {
-				user, host, port, err := core.ParseHostName(hop, (*servers)[i].User, (*servers)[i].Port)
+				// As in ssh, a hop is on port 22 and the local user's unless it
+				// or its section sets them, not the server's
+				user, host, port, err := core.ParseHostName(hop, "", 22)
 				if err != nil {
 					bastionErr = err
 					break
 				}
-				explicitUser, explicitPort := hopSets(hop)
-				bastion, err := resolveBastion(sshConfig, dao.Bastion{Host: host, User: user, Port: port}, explicitUser, explicitPort)
+				userSet, portSet := core.HostSets(hop)
+				bastion, err := resolveBastion(sshConfig, dao.Bastion{Host: host, User: user, Port: port}, userSet, portSet)
 				if err != nil {
 					bastionErr = err
 					break
@@ -803,10 +819,10 @@ func ParseServers(
 				(*servers)[i].Bastions = append((*servers)[i].Bastions, bastion)
 			}
 		} else {
-			// The bastions sake sets, whose User and Port the ssh config
-			// overrides, as for a server
+			// The bastions sake sets, whose User and Port win if it writes them
+			// and the ssh config's section's otherwise, as for a server
 			for j, bastion := range (*servers)[i].Bastions {
-				if (*servers)[i].Bastions[j], bastionErr = resolveBastion(sshConfig, bastion, false, false); bastionErr != nil {
+				if (*servers)[i].Bastions[j], bastionErr = resolveBastion(sshConfig, bastion, bastion.UserSet, bastion.PortSet); bastionErr != nil {
 					break
 				}
 			}

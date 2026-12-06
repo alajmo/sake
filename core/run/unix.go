@@ -39,12 +39,7 @@ func SSHToServer(server dao.Server, disableVerifyHost bool, knownHostFile string
 
 	// TODO:
 	if len(server.Bastions) > 0 {
-		jumphosts := []string{}
-		for _, bastion := range server.Bastions {
-			jumphosts = append(jumphosts, fmt.Sprintf("%s@%s:%d", bastion.User, bastion.Host, bastion.Port))
-		}
-
-		args = append(args, "-J", strings.Join(jumphosts, ","))
+		args = append(args, "-J", jumpHosts(server.Bastions))
 	}
 
 	err = unix.Exec(sshBin, args, os.Environ())

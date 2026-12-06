@@ -260,6 +260,20 @@ func ParseHostName(hostname string, defaultUser string, defaultPort uint16) (str
 	return user, host, port, nil
 }
 
+// HostSets reports whether a host written as [user@]host[:port] sets its user
+// and its port, as opposed to ParseHostName's defaults
+func HostSets(hostname string) (user bool, port bool) {
+	host := strings.TrimPrefix(hostname, "ssh://")
+	if at := strings.LastIndex(host, "@"); at != -1 {
+		user = true
+		host = host[at+1:]
+	}
+	if strings.HasPrefix(host, "[") {
+		return user, strings.Contains(host, "]:")
+	}
+	return user, strings.Count(host, ":") == 1
+}
+
 func getIPType(ip string) uint {
 	for i := 0; i < len(ip); i++ {
 		switch ip[i] {
