@@ -13,12 +13,16 @@
     <img src="https://img.shields.io/badge/license-MIT-green" alt="license">
   </a>
 
-  <a href="https://goreportcard.com/report/github.com/alajmo/sake">
-    <img src="https://goreportcard.com/badge/github.com/alajmo/sake" alt="Go Report Card">
+  <a href="https://golangci-lint.run/">
+    <img src="https://img.shields.io/badge/linter-golangci--lint-blue" alt="golangci-lint">
   </a>
 
   <a href="https://pkg.go.dev/github.com/alajmo/sake">
     <img src="https://pkg.go.dev/badge/github.com/alajmo/sake.svg" alt="reference">
+  </a>
+
+  <a href="https://github.com/alajmo/sake/releases">
+    <img src="https://img.shields.io/github/downloads/alajmo/sake/total.svg" alt="downloads">
   </a>
 </div>
 
