@@ -304,7 +304,7 @@ func (run *Run) RunTask(
 			return err
 		}
 
-		return SSHToServer(server, run.Config.DisableVerifyHost, run.Config.KnownHostsFile)
+		return SSHToServer(server, run.Config.DisableVerifyHost, run.Config.KnownHostsFile, derefString(run.Config.SSHConfigFile))
 	}
 
 	return nil
@@ -514,10 +514,14 @@ func (run *Run) SetClients(
 		ownAuth := server.IdentityFile != nil || server.Password != nil
 		unusable := false
 
+		// An agent shared by the server and its bastions is told once
+		told := map[error]bool{}
+
 		var err error
 		signers.agents[server.Name], err = openAgent(server)
 		if err != nil {
 			reason = err
+			told[err] = true
 			unusable = !ownAuth
 		}
 
@@ -528,7 +532,10 @@ func (run *Run) SetClients(
 			keys, bastionErr := openAgent(dao.Server{Host: bastion.Host, User: bastion.User, Port: bastion.Port, IdentityAgent: bastion.IdentityAgent})
 			signers.bastions[server.Name] = append(signers.bastions[server.Name], keys)
 			if bastionErr != nil {
-				reason = appendReason(reason, fmt.Errorf("bastion %s: %w", net.JoinHostPort(bastion.Host, fmt.Sprint(bastion.Port)), bastionErr))
+				if !told[bastionErr] {
+					told[bastionErr] = true
+					reason = appendReason(reason, fmt.Errorf("bastion %s: %w", net.JoinHostPort(bastion.Host, fmt.Sprint(bastion.Port)), bastionErr))
+				}
 				if bastion.IdentityFile == nil && !ownAuth {
 					unusable = true
 				}
@@ -636,22 +643,33 @@ func (run *Run) SetClients(
 
 	unreachable := noSigner
 	for err := range errCh {
-		// The agent's keys didn't work, the key that needs a passphrase may have
-		if passErr, ok := passphraseErrs[err.Name]; ok {
-			err.Reason = fmt.Sprintf("%s; %s", err.Reason, passErr)
-		}
-		// The server connected without its agent, which may have the key
-		if agentErr, ok := serverAgentErrs[err.Name]; ok {
-			err.Reason = fmt.Sprintf("%s; %s", err.Reason, agentErr)
-		}
-		// Or a bastion without its own key
-		if keyErr, ok := bastionKeyErrs[err.Name]; ok {
-			err.Reason = fmt.Sprintf("%s; %s", err.Reason, keyErr)
+		// Only a refused login may be due to a key sake couldn't use, not a
+		// host that is down or a host key that changed
+		if strings.Contains(err.Reason, "unable to authenticate") {
+			// The agent's keys didn't work, the key that needs a passphrase may have
+			if passErr, ok := passphraseErrs[err.Name]; ok {
+				err.Reason = fmt.Sprintf("%s; %s", err.Reason, passErr)
+			}
+			// The server connected without its agent, which may have the key
+			if agentErr, ok := serverAgentErrs[err.Name]; ok {
+				err.Reason = fmt.Sprintf("%s; %s", err.Reason, agentErr)
+			}
+			// Or a bastion without its own key
+			if keyErr, ok := bastionKeyErrs[err.Name]; ok {
+				err.Reason = fmt.Sprintf("%s; %s", err.Reason, keyErr)
+			}
 		}
 		unreachable = append(unreachable, err)
 	}
 
 	return unreachable, nil
+}
+
+func derefString(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 // appendReason adds an error to the reason a server is unreachable, so each
@@ -670,7 +688,9 @@ func appendReason(reason, err error) error {
 // skipped, as in ssh.
 func resolveBastion(sshConfig *core.SSHConfig, bastion dao.Bastion, explicitUser, explicitPort bool) (dao.Bastion, error) {
 	alias := bastion.Host
-	section := sshConfig.Host(alias)
+	// A host without a section of its own, like a bare IP, gets the settings
+	// of the wildcard sections that match it, as in ssh
+	section := sshConfig.Resolve(alias)
 	if section.User != "" && !explicitUser {
 		bastion.User = section.User
 	}
@@ -695,15 +715,17 @@ func resolveBastion(sshConfig *core.SSHConfig, bastion dao.Bastion, explicitUser
 
 	bastion.IdentityAgent = sshConfig.IdentityAgentFor(core.SSHTarget{Host: alias, HostName: section.HostName, User: bastion.User})
 
-	if len(section.IdentityFiles) > 0 {
-		if file, err := core.ExpandPath(section.IdentityFiles[0]); err == nil {
-			if _, err := os.Stat(file); err == nil {
-				bastion.IdentityFile = &file
-				if pub := file + ".pub"; fileExists(pub) {
-					bastion.PubFile = &pub
-				}
-			}
+	// The first IdentityFile that exists, as ssh skips one that doesn't
+	for _, identityFile := range section.IdentityFiles {
+		file, err := core.ExpandPath(identityFile)
+		if err != nil || !fileExists(file) {
+			continue
 		}
+		bastion.IdentityFile = &file
+		if pub := file + ".pub"; fileExists(pub) {
+			bastion.PubFile = &pub
+		}
+		break
 	}
 
 	return bastion, nil

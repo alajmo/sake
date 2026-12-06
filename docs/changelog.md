@@ -4,8 +4,8 @@
 
 ### Features
 
-- Use the ssh-agent that `IdentityAgent` sets in the ssh config, like 1Password's, instead of only `SSH_AUTH_SOCK`. It's read as ssh reads it: the first value of the matching `Host` sections in the file's order, also from `Host *` and `Include`d files, from a `Match` block whose criteria are `all`, `host`, `originalhost`, `user` or `localuser` (others, like `exec`, are skipped), with `?` and `!` patterns, a quoted path, `~`, `${VAR}`, `$VAR`, the `%d`, `%u`, `%i`, `%L`, `%l`, `%h`, `%r`, `%p` tokens, `SSH_AUTH_SOCK` and `none`. An unset `$VAR` means no agent, and an invalid variable name, an unset `${VAR}` or an unknown token is an error for that server
-- A bastion uses the ssh-agent and `IdentityFile` of its own host in the ssh config, as ssh does for a `ProxyJump`, with the server's `identity_file` and `password` after them. A bastion whose agent can't be reached still connects with its own `IdentityFile`
+- Use the ssh-agent that `IdentityAgent` sets in the ssh config, like 1Password's, instead of only `SSH_AUTH_SOCK`. It's read as ssh reads it: the first value of the matching `Host` sections in the file's order, also from `Host *` and `Include`d files, from a `Match` block whose criteria are `all`, `host`, `originalhost`, `user` or `localuser` (others, like `exec`, are skipped), with `?` and `!` patterns, a quoted path, `~`, `${VAR}`, `$VAR`, the `%d`, `%u`, `%i`, `%L`, `%l`, `%h`, `%r`, `%p`, `%C` tokens, `SSH_AUTH_SOCK` and `none`. An unset `$VAR` means no agent, and an invalid variable name, an unset `${VAR}` or an unknown token is an error for that server
+- A bastion uses the ssh-agent and `IdentityFile` of its own host in the ssh config, as ssh does for a `ProxyJump`, with the server's `identity_file` and `password` after them. A bastion whose agent can't be reached still connects with its own `IdentityFile`. A bastion with no section of its own, like a bare IP in `ProxyJump`, gets the settings of the wildcard sections that match it, like the `User` and `IdentityFile` of `Host *`
 
 ### Breaking
 
@@ -21,7 +21,8 @@
 ### Fixes
 
 - Fix an alias in a `ProxyJump` list, like `ProxyJump jump1,jump2`, being dialed as a host name: each hop gets its section's `HostName`, `User` and `Port`, where a user or port the hop sets wins, as in ssh. A bastion set in sake gets the `User` and `Port` it sets when its section has none, instead of the server's
-- Fix `sake ssh` giving `ssh` the resolved address of a jump host, which lost the host's own ssh config section, like its `IdentityFile`: it gets the host as written
+- Fix `sake ssh` giving `ssh` the resolved address of a jump host, which lost the host's own ssh config section, like its `IdentityFile`: it gets the host as written, and sake's ssh config with `-F`, which may not be the one `ssh` reads
+- Fix a host's own `IdentityFile` coming after the one of `Host *`, so sake used the wildcard's for a host with its own
 - Fix `ProxyJump none`, which turns off a `ProxyJump` from `Host *`, being dialed as a bastion named `none`
 - Fix `--user` and `--identity-file` being replaced by the `User` and `IdentityFile` of the server's ssh config section: the flags win, as `ssh -l` and `-i` do. `--identity-file` also replaces the server's `.pub` file, which matched the server's own key in the agent instead
 - Fix `Key=value` and `Key = value` lines in the ssh config, which gave the value `= value`, like the user `= root`

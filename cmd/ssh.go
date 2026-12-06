@@ -52,6 +52,10 @@ func ssh(args []string, config *dao.Config, runFlags *core.RunFlags) {
 	}
 	core.CheckIfError(err)
 
-	err = run.SSHToServer(servers[0], config.DisableVerifyHost, config.KnownHostsFile)
+	sshConfigFile := ""
+	if config.SSHConfigFile != nil {
+		sshConfigFile = *config.SSHConfigFile
+	}
+	err = run.SSHToServer(servers[0], config.DisableVerifyHost, config.KnownHostsFile, sshConfigFile)
 	core.CheckIfError(err)
 }

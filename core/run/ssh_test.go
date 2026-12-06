@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha1"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -884,9 +886,20 @@ func TestAgentSocket(t *testing.T) {
 		}
 	}
 
+	// %C is the hash of the local host name, the host, the port and the user
+	local, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.IdentityAgent = "/run/%C.sock"
+	want := fmt.Sprintf("/run/%x.sock", sha1.Sum([]byte(local+"db.lab2222deploy")))
+	if got, err := agentSocket(server); err != nil || got != want {
+		t.Errorf("agentSocket(%%C) = %q, %v, want %q", got, err, want)
+	}
+
 	// As in ssh, an invalid variable name, an unset ${VAR} or an unknown token
 	// is an error, instead of a path that was never written
-	for _, identityAgent := range []string{"$HOME/agent.sock", "${UNSET_DIR}/agent.sock", "%C/agent.sock", "/run/agent%"} {
+	for _, identityAgent := range []string{"$HOME/agent.sock", "${UNSET_DIR}/agent.sock", "%n/agent.sock", "/run/agent%"} {
 		server.IdentityAgent = identityAgent
 		if got, err := agentSocket(server); err == nil {
 			t.Errorf("agentSocket(%q) = %q, want an error", identityAgent, got)
@@ -1552,5 +1565,75 @@ func TestSetClientsBastionAgentFailure(t *testing.T) {
 	_, unreachable = connect(broken)
 	if len(unreachable) != 1 || !strings.Contains(unreachable[0].Reason, deadServer) || !strings.Contains(unreachable[0].Reason, deadBastion) {
 		t.Errorf("unreachable servers are %+v, want behind, with both agents", unreachable)
+	}
+}
+
+// A bastion with no section of its own, like a bare IP, gets the settings of
+// Host * as in ssh, and the first IdentityFile of its section that exists
+func TestParseServersBastionWildcardAndIdentityFiles(t *testing.T) {
+	corpKey, corpPub, _ := writeKey(t, "")
+	writePubFile(t, corpKey, corpPub)
+	jumpKey, jumpPub, _ := writeKey(t, "")
+	writePubFile(t, jumpKey, jumpPub)
+	sshConfig := filepath.Join(t.TempDir(), "config")
+	content := "Host jump\n  IdentityFile /missing/key\n  IdentityFile " + jumpKey + "\n\nHost behind\n  ProxyJump 10.0.0.3,jump\n\nHost *\n  User admin\n  IdentityFile " + corpKey + "\n"
+	if err := os.WriteFile(sshConfig, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	servers := []dao.Server{{Name: "behind", Host: "behind", Port: 22, User: "test"}}
+	if _, err := ParseServers(&sshConfig, &servers, &core.RunFlags{}, "inventory"); err != nil {
+		t.Fatal(err)
+	}
+
+	bastions := servers[0].Bastions
+	if len(bastions) != 2 {
+		t.Fatalf("behind has bastions %+v, want two", bastions)
+	}
+	if b := bastions[0]; b.Host != "10.0.0.3" || b.User != "admin" || b.IdentityFile == nil || *b.IdentityFile != corpKey {
+		t.Errorf("the bastion by its IP is %+v, want the user and identity file of Host *", b)
+	}
+	if b := bastions[1]; b.IdentityFile == nil || *b.IdentityFile != jumpKey {
+		t.Errorf("jump has IdentityFile %v, want %s, the first that exists", b.IdentityFile, jumpKey)
+	}
+}
+
+// A server that can't be reached is told about its agent only when its login
+// was refused, as a host that is down isn't due to the agent, and an agent
+// that the server and its bastion share is told once
+func TestSetClientsAgentReasons(t *testing.T) {
+	identity, _, _ := writeKey(t, "")
+	_, authorized, _ := writeKey(t, "")
+	dead := filepath.Join(t.TempDir(), "agent.sock")
+	task := &dao.Task{Tasks: []dao.TaskCmd{{Cmd: "true"}}, Spec: dao.DEFAULT_SPEC}
+	connect := func(server dao.Server) []ErrConnect {
+		t.Helper()
+		runner := &Run{Servers: []dao.Server{server}, Task: task, Config: dao.Config{DefaultTimeout: 5, DisableVerifyHost: true}, NoPrompt: true, Canceler: NewCanceler()}
+		unreachable, err := runner.SetClients(task, &core.RunFlags{}, 2, make(chan Client, 2), make(chan ErrConnect, 2))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(runner.CleanupClients)
+		return unreachable
+	}
+
+	// A host that is down
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := uint16(closed.Addr().(*net.TCPAddr).Port)
+	_ = closed.Close()
+	unreachable := connect(dao.Server{Name: "down", Host: "127.0.0.1", Port: port, User: "test", IdentityFile: &identity, IdentityAgent: dead})
+	if len(unreachable) != 1 || strings.Contains(unreachable[0].Reason, dead) {
+		t.Errorf("unreachable servers are %+v, want down, without the agent", unreachable)
+	}
+
+	// The server and its bastion with the same dead agent
+	unreachable = connect(dao.Server{
+		Name: "behind", Host: "127.0.0.1", Port: startSSHServer(t, authorized), User: "test", IdentityAgent: dead,
+		Bastions: []dao.Bastion{{Host: "127.0.0.1", Port: startSSHServer(t, authorized), User: "test", IdentityAgent: dead}},
+	})
+	if len(unreachable) != 1 || strings.Count(unreachable[0].Reason, dead) != 1 {
+		t.Errorf("unreachable servers are %+v, want behind, with the agent once", unreachable)
 	}
 }

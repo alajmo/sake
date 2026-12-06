@@ -3,6 +3,7 @@ package run
 import (
 	"bufio"
 	"cmp"
+	"crypto/sha1"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -688,6 +689,13 @@ func agentToken(c byte, server dao.Server) (string, error) {
 		return server.User, nil
 	case 'p':
 		return strconv.Itoa(int(server.Port)), nil
+	case 'C':
+		// The hash of the local host name, the host, the port and the user
+		local, err := os.Hostname()
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%x", sha1.Sum([]byte(local+server.Host+strconv.Itoa(int(server.Port))+server.User))), nil
 	}
 	return "", fmt.Errorf("the token %%%c isn't supported", c)
 }
