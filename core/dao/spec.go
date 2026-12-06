@@ -2,7 +2,6 @@ package dao
 
 import (
 	// "errors"
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -176,7 +175,7 @@ func (c *Config) GetSpecNames() []string {
 	names := []string{}
 	for _, spec := range c.Specs {
 		if spec.Desc != "" {
-			names = append(names, fmt.Sprintf("%s\t%s", spec.Name, spec.Desc))
+			names = append(names, completionWithDesc(spec.Name, spec.Desc))
 		} else {
 			names = append(names, spec.Name)
 		}

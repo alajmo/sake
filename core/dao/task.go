@@ -3,7 +3,6 @@ package dao
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math"
 	"path/filepath"
 	"regexp"
@@ -531,13 +530,12 @@ func (c *Config) GetTaskIDAndDesc() []string {
 			continue
 		}
 
-		if task.Desc != "" {
-			taskNames = append(taskNames, fmt.Sprintf("%s\t%s", task.ID, task.Desc))
-		} else if task.ID != task.Name {
-			taskNames = append(taskNames, fmt.Sprintf("%s\t%s", task.ID, task.Name))
-		} else {
-			taskNames = append(taskNames, task.ID)
+		// A task without a description shows its name, when it isn't its ID
+		desc := task.Desc
+		if desc == "" && task.ID != task.Name {
+			desc = task.Name
 		}
+		taskNames = append(taskNames, completionWithDesc(task.ID, desc))
 	}
 
 	return taskNames

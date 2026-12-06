@@ -1,7 +1,6 @@
 package dao
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -119,7 +118,7 @@ func (c *Config) GetTargetNames() []string {
 	names := []string{}
 	for _, target := range c.Targets {
 		if target.Desc != "" {
-			names = append(names, fmt.Sprintf("%s\t%s", target.Name, target.Desc))
+			names = append(names, completionWithDesc(target.Name, target.Desc))
 		} else {
 			names = append(names, target.Name)
 		}

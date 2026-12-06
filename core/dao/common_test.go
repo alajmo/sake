@@ -1,6 +1,7 @@
 package dao
 
 import (
+	"slices"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -104,5 +105,53 @@ func TestSelectFirstNonEmpty(t *testing.T) {
 
 	if firstNonEmpty != "foo" {
 		t.Fatalf(`Wanted: %q, Found: %q`, "foo", firstNonEmpty)
+	}
+}
+
+// A completion is a line: "<name>\t<desc>", with the first line of the
+// description, or the name alone.
+func TestCompletionWithDesc(t *testing.T) {
+	for _, c := range []struct {
+		name, desc, want string
+	}{
+		{"api", "the api", "api\tthe api"},
+		{"api", "", "api"},
+		{"api", "  \n", "api"},
+		{"api", "first line\nsecond line\n", "api\tfirst line"},
+		{"api", "with\ttab", "api\twith tab"},
+	} {
+		if got := completionWithDesc(c.name, c.desc); got != c.want {
+			t.Errorf("completionWithDesc(%q, %q) = %q, want %q", c.name, c.desc, got, c.want)
+		}
+	}
+}
+
+// The completions of servers and tasks have no empty or multi-line description
+func TestCompletionsOfConfig(t *testing.T) {
+	config := Config{
+		Servers: []Server{
+			{Name: "web", Group: "web", Desc: "the web\nserver"},
+			{Name: "db", Group: "db"},
+		},
+		Tasks: []Task{
+			{ID: "build", Name: "build", Desc: "compile\nit"},
+			{ID: "test", Name: "test"},
+			{ID: "lint", Name: "Lint code"},
+		},
+	}
+
+	for _, c := range []struct {
+		name string
+		got  []string
+		want []string
+	}{
+		{"servers", config.GetServerNameAndDesc(), []string{"web\tthe web", "db"}},
+		{"remote servers", config.GetRemoteServerNameAndDesc(), []string{"web\tthe web", "db"}},
+		{"groups", config.GetServerGroupsAndDesc(), []string{"web\tthe web", "db"}},
+		{"tasks", config.GetTaskIDAndDesc(), []string{"build\tcompile", "test", "lint\tLint code"}},
+	} {
+		if !slices.Equal(c.got, c.want) {
+			t.Errorf("%s completions = %q, want %q", c.name, c.got, c.want)
+		}
 	}
 }

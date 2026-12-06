@@ -846,7 +846,7 @@ func (c *Config) GetRemoteServerNameAndDesc() []string {
 	options := []string{}
 	for _, server := range c.Servers {
 		if !server.Local {
-			options = append(options, fmt.Sprintf("%s\t%s", server.Name, server.Desc))
+			options = append(options, completionWithDesc(server.Name, server.Desc))
 		}
 	}
 
@@ -869,14 +869,14 @@ func (c *Config) GetServerNameAndDesc() []string {
 	for _, s := range c.Servers {
 		_, found := hm[s.Group]
 		if found {
-			options = append(options, fmt.Sprintf("%s\t%s", s.Name, s.Desc))
+			options = append(options, completionWithDesc(s.Name, s.Desc))
 			hm[s.Group] = append(hm[s.Group], s)
 		} else {
 			// Has multiple servers, this only runs once per group
 			if s.Name != s.Group {
-				options = append(options, fmt.Sprintf("%s\t%s", s.Group, s.Desc))
+				options = append(options, completionWithDesc(s.Group, s.Desc))
 			}
-			options = append(options, fmt.Sprintf("%s\t%s", s.Name, s.Desc))
+			options = append(options, completionWithDesc(s.Name, s.Desc))
 			hm[s.Group] = []Server{s}
 		}
 	}
@@ -890,7 +890,7 @@ func (c *Config) GetServerGroupsAndDesc() []string {
 	for _, s := range c.Servers {
 		_, found := hm[s.Group]
 		if !found {
-			options = append(options, fmt.Sprintf("%s\t%s", s.Group, s.Desc))
+			options = append(options, completionWithDesc(s.Group, s.Desc))
 		}
 	}
 
