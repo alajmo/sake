@@ -9,7 +9,7 @@
 
 ### Fixes
 
-- Shell completion of servers, tasks, specs and targets shows the first line of their `desc`: a `desc` of more than one line made each of its lines a completion, and a server, spec or target without a `desc` was completed with a trailing tab
+- Shell completion of servers, tasks, specs and targets shows the first line of their `desc`: a `desc` of more than one line made each of its lines a completion, and a server or a server group without a `desc` was completed with a trailing tab
 
 ## 0.17.0
 

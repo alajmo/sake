@@ -81,7 +81,8 @@ targets:
 
 	config, err := dao.ReadConfig(
 		filepath.Join(configDir, "sake.yaml"),
-		filepath.Join(userConfigDir, "config.yaml"),
+		// Written with a . in it, as a path can be
+		userConfigDir+string(filepath.Separator)+"."+string(filepath.Separator)+"config.yaml",
 		"",
 		true,
 	)
@@ -138,7 +139,7 @@ func TestDisplayPath(t *testing.T) {
 		{filepath.Join(home, "workshop", "sake.yaml"), filepath.Join("~", "workshop", "sake.yaml")},
 		{filepath.Join("/", "etc", "sake.yaml"), filepath.Join("/", "etc", "sake.yaml")},
 	} {
-		if got := displayPath(dir, c.path, home); got != c.want {
+		if got := displayPath(dir, c.path, []string{home}); got != c.want {
 			t.Errorf("displayPath(%q) = %q, want %q", c.path, got, c.want)
 		}
 	}
@@ -186,5 +187,33 @@ func TestFilterShowsCountInTitle(t *testing.T) {
 	tasks.filterTasks()
 	if got := tasks.TaskTreeView.Root.GetTitle(); !strings.Contains(got, "Tasks (2)") {
 		t.Errorf("tasks title is %q, want Tasks (2)", got)
+	}
+}
+
+// A path is written with ~ against each home directory
+func TestShortenHome(t *testing.T) {
+	homes := []string{filepath.Join("/", "home", "me"), filepath.Join("/", "root")}
+	for _, c := range []struct {
+		path, want string
+	}{
+		{filepath.Join("/", "home", "me"), "~"},
+		{filepath.Join("/", "home", "me", "work", "sake.yaml"), filepath.Join("~", "work", "sake.yaml")},
+		{filepath.Join("/", "root", "sake.yaml"), filepath.Join("~", "sake.yaml")},
+		{filepath.Join("/", "home", "mel", "sake.yaml"), filepath.Join("/", "home", "mel", "sake.yaml")},
+	} {
+		if got := shortenHome(c.path, homes); got != c.want {
+			t.Errorf("shortenHome(%q) = %q, want %q", c.path, got, c.want)
+		}
+	}
+}
+
+// The width of the modal is in characters, not bytes
+func TestSectionsSizeCountsCharacters(t *testing.T) {
+	ascii := []tableSection{{title: "--- A ---", rows: [][2]string{{"Config", "/home/me/Projekt/Arende/sake.yaml"}}}}
+	wide := []tableSection{{title: "--- A ---", rows: [][2]string{{"Config", "/home/me/Projekt/Ärende/sake.yaml"}}}}
+	asciiWidth, _ := sectionsSize(ascii)
+	wideWidth, _ := sectionsSize(wide)
+	if asciiWidth != wideWidth {
+		t.Errorf("the width with a wide character is %d, want %d", wideWidth, asciiWidth)
 	}
 }
