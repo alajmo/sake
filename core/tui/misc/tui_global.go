@@ -1,8 +1,9 @@
 package misc
 
 import (
-	"github.com/alajmo/sake/core/dao"
 	"github.com/rivo/tview"
+
+	"github.com/alajmo/sake/core/dao"
 )
 
 var Config *dao.Config

@@ -1,9 +1,10 @@
 package components
 
 import (
-	"github.com/alajmo/sake/core/tui/misc"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
+
+	"github.com/alajmo/sake/core/tui/misc"
 )
 
 // TToggleThree is a toggle component that cycles through three options

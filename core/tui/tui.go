@@ -7,12 +7,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rivo/tview"
+
 	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
 	"github.com/alajmo/sake/core/run"
 	"github.com/alajmo/sake/core/tui/components"
 	"github.com/alajmo/sake/core/tui/misc"
-	"github.com/rivo/tview"
 )
 
 // ConfigOptions are the flags the config was read with, which a reload reads it

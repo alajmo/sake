@@ -1,12 +1,13 @@
 package tui
 
 import (
+	"github.com/rivo/tview"
+
 	"github.com/alajmo/sake/core/dao"
 	"github.com/alajmo/sake/core/tui/components"
 	"github.com/alajmo/sake/core/tui/misc"
 	"github.com/alajmo/sake/core/tui/pages"
 	"github.com/alajmo/sake/core/tui/views"
-	"github.com/rivo/tview"
 )
 
 // tuiPages are the TUI's pages, kept to restore their state after a reload

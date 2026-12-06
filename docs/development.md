@@ -24,7 +24,9 @@ make gen-man
 ## Developing
 
 ```bash
-# Format code
+# Format code and group imports as the standard library, other modules and
+# sake's own (needs goimports: go install golang.org/x/tools/cmd/goimports@latest)
+# `make test-unit` fails if a file isn't formatted
 make gofmt
 
 # Manage dependencies (download/remove unused)

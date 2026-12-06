@@ -15,9 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/alajmo/sake/core"
 	"github.com/alajmo/sake/core/dao"
-	"golang.org/x/sys/unix"
 )
 
 func TestCheckDirNoSearchPermission(t *testing.T) {

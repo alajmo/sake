@@ -10,12 +10,7 @@ tidy:
 	go get -u && go mod tidy
 
 gofmt:
-	go fmt ./cmd/***.go
-	go fmt ./core/***.go
-	go fmt ./core/dao/***.go
-	go fmt ./core/run/***.go
-	go fmt ./core/print/***.go
-	go fmt ./test/integration/***.go
+	goimports -w -local github.com/alajmo/sake cmd core test main.go
 
 lint:
 	golangci-lint run ./cmd/... ./core/... ./test/...

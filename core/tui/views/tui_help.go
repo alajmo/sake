@@ -3,9 +3,10 @@ package views
 import (
 	"fmt"
 
+	"github.com/rivo/tview"
+
 	"github.com/alajmo/sake/core/tui/components"
 	"github.com/alajmo/sake/core/tui/misc"
-	"github.com/rivo/tview"
 )
 
 // Version is sake's version, shown in the help, which cmd sets

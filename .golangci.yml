@@ -1,0 +1,10 @@
+version: "2"
+
+# Only formatting is configured: the linters are golangci-lint's defaults
+formatters:
+  enable:
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/alajmo/sake
