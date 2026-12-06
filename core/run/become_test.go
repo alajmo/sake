@@ -24,6 +24,10 @@ func TestPromptReader(t *testing.T) {
 		{"start of a prompt", "[sake-become-0123 is not it\n", "[sake-become-0123 is not it\n", 0},
 		{"ends with the start of one", "x [sake-bec", "x [sake-bec", 0},
 		{"empty", "", "", 0},
+		{"sudo-rs", "[sudo: " + prompt + "] Password: \nok\n", "<1>ok\n", 1},
+		{"sudo-rs twice", "[sudo: " + prompt + "] Password: \nAuthentication failed, try again.\n[sudo: " + prompt + "] Password: \nsudo: no\n", "<1>Authentication failed, try again.\n<2>sudo: no\n", 2},
+		{"sudo-rs without the newline", "a\n[sudo: " + prompt + "] Password: ", "a\n<1>", 1},
+		{"sudo-rs prefix only", "[sudo: no prompt\n", "[sudo: no prompt\n", 0},
 	}
 	for _, tt := range tests {
 		for name, wrap := range map[string]func(io.Reader) io.Reader{

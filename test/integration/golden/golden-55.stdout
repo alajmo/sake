@@ -1,0 +1,14 @@
+Index: 55
+Name: Become without the password sudo asks for
+Cmd: export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go --no-color -c ../become.yaml run become-no-password -q
+WantErr: true
+
+---
+
+172.24.2.2 | sake: sudo needs a password for root, set become_password or become_ask_pass, or allow sudo without one (NOPASSWD)
+172.24.2.2 | sudo: Authentication required but not attempted
+172.24.2.2 | Process exited with status 1
+                                                                     
+ 172.24.2.2      ok=0  unreachable=0  ignored=0  failed=1  skipped=0 
+
+exit status 1
