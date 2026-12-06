@@ -24,6 +24,10 @@ const unresolvable = "sake-test-host.invalid"
 // fakeGetent puts a getent that runs script first in PATH
 func fakeGetent(t *testing.T, script string) {
 	t.Helper()
+	// A resolver that hijacks unknown names would resolve it
+	if _, err := net.LookupHost(unresolvable); err == nil {
+		t.Skip(unresolvable + " resolves on this network")
+	}
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "getent"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -137,5 +141,45 @@ func TestDialSSHResolvesWithGetent(t *testing.T) {
 	_, err := dialSSH("tcp", net.JoinHostPort(unresolvable, strconv.Itoa(int(port))), config)
 	if err == nil || strings.Contains(err.Error(), "lookup") || !strings.Contains(err.Error(), "unable to authenticate") {
 		t.Errorf("dialSSH error = %v, want a failed login after connecting", err)
+	}
+}
+
+// A name nobody knows, like a typo, is reported after getentMaxTime at most,
+// where the timeout would allow more
+func TestDialHostCapsGetent(t *testing.T) {
+	previous := getentMaxTime
+	getentMaxTime = 300 * time.Millisecond
+	t.Cleanup(func() { getentMaxTime = previous })
+	fakeGetent(t, "sleep 30")
+
+	start := time.Now()
+	_, err := dialHost(t.Context(), &net.Dialer{Timeout: 30 * time.Second}, "tcp", net.JoinHostPort(unresolvable, "22"))
+	if err == nil || !strings.Contains(err.Error(), "lookup "+unresolvable) || time.Since(start) > 5*time.Second {
+		t.Errorf("dialHost = %v after %v, want the lookup failure, after about 300ms", err, time.Since(start))
+	}
+}
+
+// With several addresses, the first one's error is reported, and only those
+// the network can dial are tried
+func TestDialHostAddresses(t *testing.T) {
+	// A port nothing listens on
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	_ = l.Close()
+
+	fakeGetent(t, `printf '127.0.0.1 STREAM x\n127.0.0.2 STREAM x\n::1 STREAM x\n'`)
+	_, err = dialHost(t.Context(), &net.Dialer{Timeout: 5 * time.Second}, "tcp", net.JoinHostPort(unresolvable, port))
+	if err == nil || !strings.Contains(err.Error(), "127.0.0.1:"+port) {
+		t.Errorf("dialHost error = %v, want the one of 127.0.0.1", err)
+	}
+
+	// Only IPv4 addresses for tcp6: nothing to dial, so Go's error
+	fakeGetent(t, `printf '127.0.0.1 STREAM x\n'`)
+	_, err = dialHost(t.Context(), &net.Dialer{Timeout: 5 * time.Second}, "tcp6", net.JoinHostPort(unresolvable, port))
+	if err == nil || !strings.Contains(err.Error(), "lookup "+unresolvable) {
+		t.Errorf("dialHost error = %v, want the lookup failure", err)
 	}
 }

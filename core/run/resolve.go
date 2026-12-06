@@ -10,19 +10,21 @@ import (
 	"time"
 )
 
-// defaultResolveTimeout limits a lookup by getent when the dialer has no
-// timeout
-const defaultResolveTimeout = 10 * time.Second
+// getentMaxTime caps the lookup by getent, a var for tests. A name that no one
+// knows, like a typo, takes this long to report on a machine whose NSS
+// includes a slow module, like mdns.
+var getentMaxTime = 3 * time.Second
 
 // dialHost connects to addr like dialer.DialContext. If the name can't be
 // resolved, it asks the system's own resolver through getent and dials what it
-// finds.
+// finds, within the dialer's Timeout as a whole, not for each step.
 //
 // sake is built without cgo, so Go resolves names itself: with the DNS servers
 // of /etc/resolv.conf, and not the sources of /etc/nsswitch.conf. A name that
 // only an NSS module knows, like those of libvirt VMs, systemd-machined
 // containers or mDNS (.local), resolves for ping and ssh but not for sake.
 func dialHost(ctx context.Context, dialer *net.Dialer, network, addr string) (net.Conn, error) {
+	start := time.Now()
 	conn, err := dialer.DialContext(ctx, network, addr)
 	if err == nil {
 		return conn, nil
@@ -36,24 +38,61 @@ func dialHost(ctx context.Context, dialer *net.Dialer, network, addr string) (ne
 	if splitErr != nil {
 		return nil, err
 	}
-	timeout := dialer.Timeout
-	if timeout <= 0 {
-		timeout = defaultResolveTimeout
+
+	// What the lookup and dials have left of the Timeout
+	lookupTime := getentMaxTime
+	if dialer.Timeout > 0 {
+		left := dialer.Timeout - time.Since(start)
+		if left <= 0 {
+			return nil, err
+		}
+		lookupTime = min(lookupTime, left)
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, start.Add(dialer.Timeout))
+		defer cancel()
 	}
-	addrs := getentLookup(ctx, host, timeout)
+	addrs := matchingNetwork(network, getentLookup(ctx, host, lookupTime))
 	if len(addrs) == 0 {
 		// What the user would see without the fallback
 		return nil, err
 	}
 
-	var dialErr error
-	for _, a := range addrs {
-		conn, dialErr = dialer.DialContext(ctx, network, net.JoinHostPort(a, port))
+	// Each address gets a share of what's left, so one that drops packets
+	// doesn't use it all. The first error is the one reported, as the first
+	// address is the one the system prefers.
+	var firstErr error
+	for i, a := range addrs {
+		attempt := ctx
+		cancel := func() {}
+		if deadline, ok := ctx.Deadline(); ok {
+			attempt, cancel = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(addrs)-i))
+		}
+		d := net.Dialer{}
+		conn, dialErr := d.DialContext(attempt, network, net.JoinHostPort(a, port))
+		cancel()
 		if dialErr == nil {
 			return conn, nil
 		}
+		if firstErr == nil {
+			firstErr = dialErr
+		}
 	}
-	return nil, dialErr
+	return nil, firstErr
+}
+
+// matchingNetwork returns the addresses that network, like tcp4, can dial
+func matchingNetwork(network string, addrs []string) []string {
+	if network != "tcp4" && network != "tcp6" {
+		return addrs
+	}
+	var matching []string
+	for _, a := range addrs {
+		ip := net.ParseIP(strings.SplitN(a, "%", 2)[0])
+		if ip != nil && (ip.To4() != nil) == (network == "tcp4") {
+			matching = append(matching, a)
+		}
+	}
+	return matching
 }
 
 // getentLookup returns the addresses getent finds for host, in its order, or
