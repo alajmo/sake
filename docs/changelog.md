@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.17.0
+
 ### Features
 
 - Support `ProxyCommand` in the ssh config for `sake run`, `sake exec` and the rest, and for `sake ssh`, like `ProxyCommand sh -c "aws ssm start-session --target %h --parameters portNumber=%p"` for AWS SSM. The tokens of `ssh_config` like `%h`, `%n`, `%p`, `%r`, `%u`, `%C` and `%%` are expanded, and the command ends with the connection. It competes with a `ProxyJump` of the ssh config as in ssh, where whichever is set first wins, and is ignored for a server with a bastion in sake
