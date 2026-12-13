@@ -516,6 +516,8 @@ func (r *TRunPage) describeServer() {
 		identityFile,
 		fullServer.LocalDir,
 		fullServer.RemoteDir,
+		fullServer.GetValue("become", 0),
+		fullServer.BecomeUser,
 	)
 	components.OpenTextModal("describe-modal", description, fullServer.Name)
 }

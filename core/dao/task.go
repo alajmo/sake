@@ -1,6 +1,7 @@
 package dao
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"math"
@@ -25,6 +26,8 @@ type TaskCmd struct {
 	LocalDir     string // Absolute path
 	RemoteDir    string
 	Shell        string
+	Become       *bool
+	BecomeUser   string
 	RootDir      string
 	Register     string
 	Cmd          string
@@ -42,6 +45,8 @@ type TaskRef struct {
 	LocalDir     string // Absolute path
 	RemoteDir    string
 	Shell        string
+	Become       *bool
+	BecomeUser   string
 	Register     string
 	Task         string
 	Local        *bool
@@ -61,28 +66,32 @@ type TaskRef struct {
 // refValues are the values a task reference passes down to the commands of
 // the task it references
 type refValues struct {
-	LocalDir  string
-	RemoteDir string
-	Shell     string
-	Envs      []string
+	LocalDir   string
+	RemoteDir  string
+	Shell      string
+	Become     *bool
+	BecomeUser string
+	Envs       []string
 }
 
 type Task struct {
-	ID        string
-	Name      string
-	Desc      string
-	TTY       bool
-	Local     bool
-	Attach    bool
-	LocalDir  string
-	RemoteDir string
-	Shell     string
-	Envs      []string
-	Cmd       string
-	Tasks     []TaskCmd
-	Spec      Spec
-	Target    Target
-	Theme     Theme
+	ID         string
+	Name       string
+	Desc       string
+	TTY        bool
+	Local      bool
+	Attach     bool
+	LocalDir   string
+	RemoteDir  string
+	Shell      string
+	Become     *bool
+	BecomeUser string
+	Envs       []string
+	Cmd        string
+	Tasks      []TaskCmd
+	Spec       Spec
+	Target     Target
+	Theme      Theme
 
 	TaskRefs  []TaskRef
 	SpecRef   string
@@ -100,20 +109,22 @@ type Task struct {
 
 // Unmarshaled from YAML
 type TaskYAML struct {
-	Name    string        `yaml:"name"`
-	Desc    string        `yaml:"desc"`
-	Local   bool          `yaml:"local"`
-	TTY     bool          `yaml:"tty"`
-	Attach  bool          `yaml:"attach"`
-	Shell   string        `yaml:"shell"`
-	Cmd     string        `yaml:"cmd"`
-	Task    string        `yaml:"task"`
-	Tasks   []TaskRefYAML `yaml:"tasks"`
-	Env     yaml.Node     `yaml:"env"`
-	Spec    yaml.Node     `yaml:"spec"`
-	Target  yaml.Node     `yaml:"target"`
-	Theme   yaml.Node     `yaml:"theme"`
-	DirYAML `yaml:",inline"`
+	Name       string        `yaml:"name"`
+	Desc       string        `yaml:"desc"`
+	Local      bool          `yaml:"local"`
+	TTY        bool          `yaml:"tty"`
+	Attach     bool          `yaml:"attach"`
+	Shell      string        `yaml:"shell"`
+	Become     *bool         `yaml:"become"`
+	BecomeUser string        `yaml:"become_user"`
+	Cmd        string        `yaml:"cmd"`
+	Task       string        `yaml:"task"`
+	Tasks      []TaskRefYAML `yaml:"tasks"`
+	Env        yaml.Node     `yaml:"env"`
+	Spec       yaml.Node     `yaml:"spec"`
+	Target     yaml.Node     `yaml:"target"`
+	Theme      yaml.Node     `yaml:"theme"`
+	DirYAML    `yaml:",inline"`
 }
 
 // Unmarshaled from YAML
@@ -121,6 +132,8 @@ type TaskRefYAML struct {
 	Name         string    `yaml:"name"`
 	Desc         string    `yaml:"desc"`
 	Shell        string    `yaml:"shell"`
+	Become       *bool     `yaml:"become"`
+	BecomeUser   string    `yaml:"become_user"`
 	Cmd          string    `yaml:"cmd"`
 	Task         string    `yaml:"task"`
 	Register     string    `yaml:"register"`
@@ -150,6 +163,10 @@ func (t Task) GetValue(key string, _ int) string {
 		return t.RemoteDir
 	case "shell":
 		return t.Shell
+	case "become":
+		return becomeString(t.Become)
+	case "become_user":
+		return t.BecomeUser
 	case "spec":
 		return t.Spec.Name
 	case "target":
@@ -260,7 +277,13 @@ func (c *ConfigYAML) ParseTasksYAML() ([]Task, []ResourceErrors[Task]) {
 		task.LocalDir = localDir
 		task.RemoteDir = remoteDir
 		task.Shell = taskYAML.Shell
+		task.Become = taskYAML.Become
+		task.BecomeUser = taskYAML.BecomeUser
 		task.Attach = taskYAML.Attach
+
+		if taskYAML.Become != nil && *taskYAML.Become && (taskYAML.Local || taskYAML.TTY) {
+			taskErrors[j].Errors = append(taskErrors[j].Errors, errors.New("become cannot be used in a local or tty task"))
+		}
 
 		if !IsNullNode(taskYAML.Env) {
 			err := CheckIsMappingNode(taskYAML.Env)
@@ -336,12 +359,26 @@ func (c *ConfigYAML) ParseTasksYAML() ([]Task, []ResourceErrors[Task]) {
 					continue
 				}
 
+				ref := taskYAML.Tasks[k]
+				// A command is local or tty if it says so, else if the task does.
+				// A task reference takes that from the task it references.
+				local, tty := ref.Local != nil && *ref.Local, ref.TTY != nil && *ref.TTY
+				if ref.Cmd != "" {
+					local = *cmp.Or(ref.Local, &taskYAML.Local)
+					tty = *cmp.Or(ref.TTY, &taskYAML.TTY)
+				}
+				if ref.Become != nil && *ref.Become && (local || tty) {
+					taskErrors[j].Errors = append(taskErrors[j].Errors, errors.New("become cannot be used in a local or tty command"))
+				}
+
 				tr := TaskRef{
 					Name:         taskYAML.Tasks[k].Name,
 					Desc:         taskYAML.Tasks[k].Desc,
 					LocalDir:     ResolveLocalDir(refLocalDir, filepath.Dir(c.Path)),
 					RemoteDir:    refRemoteDir,
 					Shell:        taskYAML.Tasks[k].Shell,
+					Become:       taskYAML.Tasks[k].Become,
+					BecomeUser:   taskYAML.Tasks[k].BecomeUser,
 					Local:        taskYAML.Tasks[k].Local,
 					TTY:          taskYAML.Tasks[k].TTY,
 					IgnoreErrors: taskYAML.Tasks[k].IgnoreErrors,

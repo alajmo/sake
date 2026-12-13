@@ -327,6 +327,8 @@ func TaskDescription(task dao.Task) string {
 		task.LocalDir,
 		task.RemoteDir,
 		task.Shell,
+		task.GetValue("become", 0),
+		task.BecomeUser,
 		task.Envs,
 		task.Target.Tags,
 		subTasks,

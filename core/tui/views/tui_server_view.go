@@ -658,6 +658,8 @@ func (s *TServer) showServerDescModal(name string) {
 		identityFile,
 		server.LocalDir,
 		server.RemoteDir,
+		server.GetValue("become", 0),
+		server.BecomeUser,
 	)
 	components.OpenTextModal("server-description-modal", description, server.Name)
 }

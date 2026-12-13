@@ -172,6 +172,13 @@ func runInView(config *dao.Config, canceler *run.Canceler, task *dao.Task, serve
 		return errors.New("servers can't be parsed")
 	}
 
+	// The passwords sudo asks for. The TUI owns the terminal, so a password
+	// can't be asked for: a command that needs one fails with a message.
+	if err := runner.ResolveBecomePasswords(runFlags); err != nil {
+		_, _ = fmt.Fprintf(writer, "[red]Error getting the become password: %s[-]\n", misc.Escape(err.Error()))
+		return err
+	}
+
 	// Set up clients
 	numClients := len(servers) * 2
 	clientCh := make(chan run.Client, numClients)

@@ -15,9 +15,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/term"
 
 	"github.com/jedib0t/go-pretty/v6/text"
 
@@ -56,6 +58,18 @@ type Run struct {
 	// Canceler cancels the run from another goroutine, with OwnProcessGroups
 	// [optional]
 	Canceler *Canceler
+
+	// BecomeCache shares the become passwords between the runs of several tasks,
+	// so they're asked for and evaluated once [optional]
+	BecomeCache *BecomeCache
+
+	// The password sudo asks for, of the servers that have one, by server name,
+	// set by ResolveBecomePasswords
+	becomePasswords map[string]string
+
+	// The servers a password was to be asked for, but couldn't be, as the TUI
+	// owns the terminal
+	becomeCantAsk map[string]bool
 }
 
 type startError struct {
@@ -102,6 +116,7 @@ type TaskContext struct {
 	env      []string
 	workDir  string
 	shell    string
+	become   *Become
 	cmd      string
 	numTasks int
 }
@@ -158,6 +173,15 @@ func (run *Run) RunTask(
 		}
 
 		return &core.ExecError{Err: errors.New("parse Error"), ExitCode: 4}
+	}
+
+	// Before anything is printed, and the connections that can ask for input.
+	// A dry run runs nothing, so it needs no password.
+	if !runFlags.DryRun {
+		err = run.ResolveBecomePasswords(runFlags)
+		if err != nil {
+			return err
+		}
 	}
 
 	// Remote + Local clients
@@ -1439,3 +1463,140 @@ const (
 	Yes
 	Continue
 )
+
+// cmdBecome returns who a command runs as, nil to run it as the user the
+// server is connected as. The command's own setting comes before the task's,
+// then the server's, then the config's. A command that runs on the machine
+// sake runs on, locally or with a tty, never becomes another user, as sudo is
+// for the commands run over ssh.
+func (run *Run) cmdBecome(cmd *dao.TaskCmd, task *dao.Task, server *dao.Server) *Become {
+	if cmd.Local || server.Local || cmd.TTY {
+		return nil
+	}
+
+	become, user := dao.ResolveBecome(
+		dao.BecomeSetting{Become: cmd.Become, User: cmd.BecomeUser},
+		dao.BecomeSetting{Become: task.Become, User: task.BecomeUser},
+		dao.BecomeSetting{Become: server.Become, User: server.BecomeUser},
+		dao.BecomeSetting{Become: run.Config.Become, User: run.Config.BecomeUser},
+	)
+	if !become {
+		return nil
+	}
+
+	password, found := run.becomePasswords[server.Name]
+	return &Become{User: user, Password: password, Empty: found && password == "", CantAsk: run.becomeCantAsk[server.Name]}
+}
+
+// ResolveBecomePasswords finds the password sudo asks for, for each server a
+// command of the task becomes another user on: the one asked for with
+// --become-ask-pass, else the server's become_password, else the one asked for
+// with become_ask_pass, else the become_password of the config. A
+// become_password that's a `$(command)` is evaluated, once. The password is
+// asked for once, on the terminal, and not at all if no command becomes another
+// user, or if every server has a password that isn't asked for.
+func (run *Run) ResolveBecomePasswords(runFlags *core.RunFlags) error {
+	var needy []dao.Server
+	for _, server := range run.Servers {
+		for j := range run.Task.Tasks {
+			if run.cmdBecome(&run.Task.Tasks[j], run.Task, &server) != nil {
+				needy = append(needy, server)
+				break
+			}
+		}
+	}
+	if len(needy) == 0 {
+		return nil
+	}
+
+	ctx := context.Background()
+	if run.Canceler != nil {
+		ctx = run.Canceler.Context()
+	}
+
+	cache := run.BecomeCache
+	if cache == nil {
+		cache = &BecomeCache{}
+	}
+	if cache.evaluated == nil {
+		cache.evaluated = map[string]string{}
+	}
+
+	// Evaluated once each, as a command like `pass show` may ask for input too
+	evaluate := func(raw string) (string, error) {
+		if pw, ok := cache.evaluated[raw]; ok {
+			return pw, nil
+		}
+		pw, err := dao.EvaluatePasswordContext(ctx, raw)
+		if err != nil {
+			return "", err
+		}
+		// sudo reads one line, and commands like `pass show` print more
+		pw, _, _ = strings.Cut(pw, "\n")
+		pw = strings.TrimSuffix(pw, "\r")
+		cache.evaluated[raw] = pw
+		return pw, nil
+	}
+
+	passwords := map[string]string{}
+	cantAsk := map[string]bool{}
+	ask := func(server string) error {
+		if run.NoPrompt {
+			cantAsk[server] = true
+			return nil
+		}
+		if cache.asked == nil {
+			pw, err := askBecomePassword()
+			if err != nil {
+				return err
+			}
+			cache.asked = &pw
+		}
+		passwords[server] = *cache.asked
+		return nil
+	}
+
+	for _, server := range needy {
+		var err error
+		switch {
+		case runFlags.BecomeAskPass:
+			// Asked for on the command line, so it beats the config
+			err = ask(server.Name)
+		case server.BecomePassword != nil:
+			passwords[server.Name], err = evaluate(*server.BecomePassword)
+		case run.Config.BecomeAskPass && (!run.NoPrompt || run.Config.BecomePassword == nil):
+			err = ask(server.Name)
+		case run.Config.BecomePassword != nil:
+			passwords[server.Name], err = evaluate(*run.Config.BecomePassword)
+		}
+		if err != nil {
+			return err
+		}
+	}
+
+	run.becomePasswords = passwords
+	run.becomeCantAsk = cantAsk
+	return nil
+}
+
+// BecomeCache holds the become passwords that were asked for and evaluated
+type BecomeCache struct {
+	asked     *string           // nil until asked for
+	evaluated map[string]string // by become_password
+}
+
+// askBecomePassword asks for the password for sudo on the terminal
+func askBecomePassword() (string, error) {
+	if !term.IsTerminal(int(syscall.Stdin)) {
+		return "", errors.New("become_ask_pass and --become-ask-pass need a terminal to ask for the password on")
+	}
+
+	fmt.Fprint(os.Stderr, "BECOME password: ")
+	pw, err := term.ReadPassword(int(syscall.Stdin))
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return "", err
+	}
+
+	return string(pw), nil
+}

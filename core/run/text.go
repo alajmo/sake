@@ -523,6 +523,7 @@ func (run *Run) textWork(
 	shell := dao.SelectFirstNonEmpty((*r.Cmd).Shell, r.Task.Shell, r.Server.Shell, run.Config.Shell)
 	shell = core.FormatShell(shell)
 	workDir := getWorkDir(r.Cmd.Local || r.Server.Local || r.Cmd.TTY, *r.Cmd, *r.Server)
+	become := run.cmdBecome(r.Cmd, r.Task, r.Server)
 	t := TaskContext{
 		rIndex:   r.i,
 		cIndex:   r.j,
@@ -531,6 +532,7 @@ func (run *Run) textWork(
 		env:      combinedEnvs,
 		workDir:  workDir,
 		shell:    shell,
+		become:   become,
 		cmd:      r.Cmd.Cmd,
 		desc:     r.Cmd.Desc,
 		name:     r.Cmd.Name,
@@ -637,7 +639,7 @@ func runTextCmd(
 		return buf.String(), bufOut.String(), bufErr.String(), nil
 	}
 
-	if err := t.client.Run(i, t.env, t.workDir, t.shell, t.cmd); err != nil {
+	if err := t.client.Run(i, Cmd{Env: t.env, WorkDir: t.workDir, Shell: t.shell, Cmd: t.cmd, Become: t.become}); err != nil {
 		err = &StartError{Err: err}
 		printErr(err)
 		return buf.String(), bufOut.String(), bufErr.String(), err

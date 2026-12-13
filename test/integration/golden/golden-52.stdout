@@ -1,0 +1,14 @@
+Index: 52
+Name: Become turned off for a command
+Cmd: export SAKE_USER_CONFIG="$PWD/../user-config.yaml" && go run ../../main.go --no-color -c ../become.yaml run become-off -q
+WantErr: false
+
+---
+
+TASKS 
+
+172.24.2.2 | root
+172.24.2.2 | test
+                                                                     
+ 172.24.2.2      ok=2  unreachable=0  ignored=0  failed=0  skipped=0 
+

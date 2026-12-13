@@ -134,7 +134,7 @@ func (c *SSHClient) ConnectWith(
 }
 
 // Run runs a command remotely on c.host.
-func (c *SSHClient) Run(i int, env []string, workDir string, shell string, cmdStr string) error {
+func (c *SSHClient) Run(i int, cmd Cmd) error {
 	// TODO: What to do about these?
 	// if c.Sessions[i].running {
 	// 	return fmt.Errorf("Session already running")
@@ -149,7 +149,26 @@ func (c *SSHClient) Run(i int, env []string, workDir string, shell string, cmdSt
 	}
 
 	// Nothing writes to the command's stdin, so it gets EOF (sess.Stdin is
-	// nil) instead of waiting for input that never comes
+	// nil) instead of waiting for input that never comes. Except when the
+	// command becomes another user: sudo reads the password from it, and the
+	// script sudo runs reads the env.
+	var stdin io.WriteCloser
+	become := cmd.Become
+	if become != nil {
+		b := *become
+		b.Prompt, err = newBecomePrompt()
+		if err != nil {
+			_ = sess.Close()
+			return err
+		}
+		become = &b
+
+		stdin, err = sess.StdinPipe()
+		if err != nil {
+			_ = sess.Close()
+			return err
+		}
+	}
 
 	// Wait and Close only see the session once it started, so close it here
 	// if it doesn't, or its channel stays open on the connection
@@ -159,16 +178,26 @@ func (c *SSHClient) Run(i int, env []string, workDir string, shell string, cmdSt
 		return err
 	}
 
-	c.Sessions[i].remoteStderr, err = sess.StderrPipe()
+	stderr, err := sess.StderrPipe()
 	if err != nil {
 		_ = sess.Close()
 		return err
 	}
+	var answers *becomeStdin
+	if become != nil {
+		answers = newBecomeStdin(stdin, become, becomeEnv(cmd.Env))
+		c.Sessions[i].remoteStderr = newPromptReader(stderr, become.Prompt, answers.handler())
+	} else {
+		c.Sessions[i].remoteStderr = stderr
+	}
 
 	// Start the remote command.
-	if err := sess.Start(remoteCmdString(env, workDir, shell, cmdStr)); err != nil {
+	if err := sess.Start(remoteCmdString(cmd.Env, cmd.WorkDir, cmd.Shell, cmd.Cmd, become)); err != nil {
 		_ = sess.Close()
 		return err
+	}
+	if answers != nil {
+		answers.arm()
 	}
 
 	c.Sessions[i].sess = sess
@@ -528,27 +557,58 @@ func AsExport(env []string) string {
 
 // remoteCmdString builds the command line run by the remote login shell:
 // changes to workDir (exiting if that fails, so the command never runs in the
-// wrong directory), exports env and runs cmd, passed to shell if one is set.
+// wrong directory), exports env and runs cmd, passed to shell if one is set. If
+// become is set, all of it runs as that user with sudo, and env is left out, as
+// it's sent on stdin, see becomeCmdString.
 // The cd comes first so task env (e.g. HOME or CDPATH) can't change where it
 // goes, and CDPATH is cleared so a relative dir isn't looked up elsewhere.
-func remoteCmdString(env []string, workDir string, shell string, cmd string) string {
-	prefix := ""
-
+func remoteCmdString(env []string, workDir string, shell string, cmd string, become *Become) string {
+	cd := ""
 	if workDir != "" {
-		prefix += "CDPATH= cd -- " + quoteRemoteDir(workDir) + " || exit 1;"
+		cd = "CDPATH= cd -- " + quoteRemoteDir(workDir) + " || exit 1;"
 	}
-
-	prefix += AsExport(env)
 
 	if shell != "" {
 		cmd = shell + " " + shellQuote(cmd)
 	}
 
-	if prefix == "" {
-		return cmd
+	if become != nil {
+		return becomeCmdString(cd, cmd, become)
 	}
 
-	return prefix + " " + cmd
+	if prefix := cd + AsExport(env); prefix != "" {
+		cmd = prefix + " " + cmd
+	}
+
+	return cmd
+}
+
+// becomeCmdString returns the command line that runs cmd as become.User, with
+// sudo. sudo runs a script with sh, so it all runs as that user, from the
+// directory of cd (a `~` in it is that user's home).
+//
+// sudo logs its command line, so the env of the task, which can hold secrets,
+// isn't on it. The script writes a marker to stderr, then reads the exports
+// from stdin after a delimiter line, see becomeEnv, and doesn't run cmd without
+// all of them.
+//
+// If sudo needs a password, it asks for it on its stdin (-S), with
+// become.Prompt written to stderr (-p) for the client to see, so it never goes
+// on a command line. The script points the stdin of cmd at /dev/null. -H sets
+// HOME to the user's home, and the -- ends sudo's options so a user name can't
+// be one.
+func becomeCmdString(cd string, cmd string, become *Become) string {
+	script := "printf %s " + shellQuote(becomeStartMarker(become.Prompt)) + " >&2; " +
+		`while IFS= read -r __sake_line; do [ "$__sake_line" = ` + becomeEnvDelimiter + ` ] && break; done; ` +
+		"__sake_env=$(cat); "
+	if cd != "" {
+		script += cd + " "
+	}
+	script += `eval "$__sake_env"; ` +
+		`[ "${__sake_env_ok-}" = 1 ] || { echo 'sake: the env of the command did not arrive' >&2; exit 1; }; ` +
+		`unset __sake_line __sake_env __sake_env_ok; exec </dev/null; ` + cmd
+
+	return "sudo -S -p " + shellQuote(become.Prompt) + " -u " + shellQuote(become.User) + " -H -- sh -c " + shellQuote(script)
 }
 
 // quoteRemoteDir quotes dir for the remote shell, leaving a leading `~`
