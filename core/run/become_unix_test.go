@@ -212,7 +212,7 @@ func TestBecomePasswordIsAnsweredOnPrompt(t *testing.T) {
 
 		stdout, stderr, err := runBecome(t, client, Cmd{Cmd: script, Become: &Become{User: "root"}})
 		var exitErr *ssh.ExitError
-		if !errors.As(err, &exitErr) || stdout != "" || !strings.HasPrefix(stderr, "sake: sudo needs a password for root, set become_password") {
+		if !errors.As(err, &exitErr) || stdout != "" || !strings.HasPrefix(stderr, "sake: sudo needs a password to become root, set become_password") {
 			t.Errorf("got %q, %q, %v", stdout, stderr, err)
 		}
 	})
@@ -257,5 +257,110 @@ func TestBecomePasswordInTableOutput(t *testing.T) {
 	}
 	if err != nil || outStdout != "out\n" || outStderr != "err\n" || !strings.Contains(out, "out\n") || strings.Contains(out, "sake-become") {
 		t.Errorf("got %q, %q, %q, %v", out, outStdout, outStderr, err)
+	}
+}
+
+// sudo logs its command line, so the env is sent on stdin once the script of
+// the command runs
+func TestBecomeEnvIsSentOnStdin(t *testing.T) {
+	const script = `printf '%s\n' "$TOKEN"; cat; echo done`
+	env := []string{"TOKEN=it's s3cret", "my-var=x"}
+
+	for _, password := range []string{"", "pw"} {
+		dir := t.TempDir()
+		writeFakeSudo(t, dir, password)
+		client, commands := startExecServer(t, dir)
+
+		stdout, stderr, err := runBecome(t, client, Cmd{Env: env, Cmd: script, Become: &Become{User: "root", Password: password}})
+		if err != nil || stdout != "it's s3cret\ndone\n" || stderr != "sake: skipping env my-var, not a valid name\n" {
+			t.Errorf("password %q: got %q, %q, %v", password, stdout, stderr, err)
+		}
+		for _, c := range commands() {
+			if strings.Contains(c, "s3cret") {
+				t.Errorf("the env is in the command line: %s", c)
+			}
+		}
+	}
+}
+
+// The command itself can see the prompt on sudo's command line, and writing it
+// to stderr doesn't make sake answer
+func TestBecomePromptInOutput(t *testing.T) {
+	dir := t.TempDir()
+	// Passes the prompt it was given to the command
+	fake := "#!/bin/sh\nwhile [ \"$1\" != -p ]; do shift; done\nexport SEEN=\"$2\"\n" +
+		"while [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	client, _ := startExecServer(t, dir)
+
+	_, stderr, err := runBecome(t, client, Cmd{Cmd: `echo "$SEEN" >&2`, Become: &Become{User: "root", Password: "unused"}})
+	if err != nil || !strings.HasPrefix(stderr, "[sake-become-") || strings.Contains(stderr, "sake: sudo") {
+		t.Errorf("got %q, %v", stderr, err)
+	}
+}
+
+func setBecomeStartTimeout(t *testing.T, d time.Duration) {
+	old := becomeStartTimeout
+	becomeStartTimeout = d
+	t.Cleanup(func() { becomeStartTimeout = old })
+}
+
+// A prompt that sake doesn't know, like one for a verification code, doesn't
+// leave the run waiting
+func TestBecomeUnknownPromptTimesOut(t *testing.T) {
+	setBecomeStartTimeout(t, time.Second)
+
+	for _, password := range []string{"", "pw"} {
+		dir := t.TempDir()
+		// Asks for the password, if there's one, and then for a code
+		fake := "#!/bin/sh\n"
+		if password != "" {
+			fake += "while [ \"$1\" != -p ]; do shift; done\nprintf %s \"$2\" >&2\nIFS= read -r pw\n"
+		}
+		fake += "printf 'Verification code: ' >&2\nIFS= read -r code || { echo 'sudo: no code' >&2; exit 1; }\necho ran\n"
+		if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte(fake), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		client, _ := startExecServer(t, dir)
+
+		stdout, stderr, err := runBecome(t, client, Cmd{Cmd: "true", Become: &Become{User: "root", Password: password}})
+		if err == nil || stdout != "" || !strings.Contains(stderr, "Verification code: sudo: no code\n") ||
+			!strings.Contains(stderr, "sake: sudo didn't start the command as root within 1s") {
+			t.Errorf("password %q: got %q, %q, %v", password, stdout, stderr, err)
+		}
+	}
+}
+
+// A script that starts after stdin was closed doesn't get the env, and doesn't
+// run the command without it
+func TestBecomeLateStartDoesNotRun(t *testing.T) {
+	setBecomeStartTimeout(t, 200*time.Millisecond)
+
+	dir := t.TempDir()
+	fake := "#!/bin/sh\nsleep 1\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	client, _ := startExecServer(t, dir)
+
+	stdout, stderr, err := runBecome(t, client, Cmd{Env: []string{"A=1"}, Cmd: "echo ran", Become: &Become{User: "root"}})
+	if err == nil || stdout != "" || !strings.Contains(stderr, "did not arrive") || !strings.Contains(stderr, "didn't start the command") {
+		t.Errorf("got %q, %q, %v", stdout, stderr, err)
+	}
+}
+
+// What sudo leaves on stdin is skipped, not evaluated with the env
+func TestBecomeLeftoverStdinIsNotEvaluated(t *testing.T) {
+	for _, leftover := range []string{"\necho INJECTED", "\necho INJECTED\nmore"} {
+		dir := t.TempDir()
+		writeFakeSudo(t, dir, "pw")
+		client, _ := startExecServer(t, dir)
+
+		stdout, stderr, err := runBecome(t, client, Cmd{Env: []string{"A=1"}, Cmd: `echo "$A"`, Become: &Become{User: "root", Password: "pw" + leftover}})
+		if err != nil || stdout != "1\n" || stderr != "" {
+			t.Errorf("%q: got %q, %q, %v", leftover, stdout, stderr, err)
+		}
 	}
 }

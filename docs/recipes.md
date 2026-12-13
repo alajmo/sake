@@ -277,8 +277,10 @@ tasks:
     cmd: id -un
 ```
 
-- The command runs as `sudo -S -p <prompt> -u <user> -H -- sh -c '<cmd>'`, with the `env` variables and the `remote_dir` inside the script, so they are the user's and `~` in `remote_dir` is the home directory of the user that is become. `-H` sets `HOME` to that user's home directory. `shell` still runs the command, inside `sh -c`. The `stdin` of the command is `/dev/null`
-- If `sudo` asks for a password and there is none, the command fails with `sake: sudo needs a password for <user>, set become_password or become_ask_pass, or allow sudo without one (NOPASSWD)`
+- The command runs as `sudo -S -p <prompt> -u <user> -H -- sh -c '<script>'`. The script does the `cd` to `remote_dir`, so `~` in it is the home directory of the user that is become, and `-H` sets `HOME` to that directory. `shell` still runs the command, inside `sh -c`. The `stdin` of the command is `/dev/null`
+- `sudo` logs the commands it runs, so the `env` variables are not on its command line: `sake` sends them on the `stdin` of the script once it has started. The command itself is logged. A variable whose name `sh` can't export, like `my-var`, is skipped with a warning
+- If `sudo` doesn't start the command within a minute, like when it asks for a verification code after or instead of the password, `sake` closes its `stdin` and the command doesn't run
+- If `sudo` asks for a password and there is none, the command fails with `sake: sudo needs a password to become <user>, set become_password or become_ask_pass, or allow sudo without one (NOPASSWD)`
 - `sudo` has to work without a terminal: a sudoers `Defaults requiretty` makes it fail, as `sake` doesn't ask the server for one
 - `become` doesn't apply to local servers, `local` tasks or `tty` tasks, which run on your machine. It is an error to set `become: true` on one of them, but a `become: true` from a broader scope is ignored for them, so you can set it globally
 - `su` needs a terminal, so run it as an interactive `tty: true` task instead
@@ -287,7 +289,7 @@ tasks:
 
 If `sudo` asks for a password for [become](#run-commands-as-another-user), set it with `become_password`, in the config or in a server (the server's comes first), or ask for it when running with `--become-ask-pass` (`-K`) or `become_ask_pass: true`. It's the password of the user that connects to the server, as `sudo` asks for that.
 
-Like `password` of a server, `become_password` is either a string or a `$(command)`, which `sake` evaluates on your machine, once, before the commands run:
+Like `password` of a server, `become_password` is either a string or a `$(command)`, which `sake` evaluates on your machine, once, before the commands run. Only the first line is used, so `pass show` can have more in the entry:
 
 ```yaml
 become: true
@@ -311,11 +313,11 @@ The order of precedence is as follows (first takes precedence):
 3. `become_ask_pass`
 4. global `become_password`
 
-- `sake` only evaluates a `become_password` or asks if a command becomes another user on a server, and asks once for all servers
+- `sake` only evaluates a `become_password` or asks if a command becomes another user on a server, and asks once for all servers and tasks of a `sake run`
 - `become_ask_pass` doesn't ask for a server with a `become_password` of its own, but `--become-ask-pass` does
 - The password is never in a command line. `sudo` is told to write a prompt, which `sake` doesn't show, to its `stderr`, and the password is written to the `stdin` of the session only when `sudo` has written it, so a `NOPASSWD` rule never gets it. A command can't read it, as its `stdin` is `/dev/null`
 - If it's wrong, `sudo` fails with `sudo: 1 incorrect password attempt`, and `sake` doesn't send it again
-- The TUI can't ask for a password, as it owns the terminal, but it uses `become_password`. A command that needs one and has none fails with a message that says so
+- The TUI can't ask for a password, as it owns the terminal, but it uses `become_password`, also with `become_ask_pass: true`. A command that needs one and has none fails with a message that says so
 
 ## Change Default Behavior of `sake`
 

@@ -354,7 +354,8 @@ func TestProxyCommandIgnoringSIGTERMIsKilled(t *testing.T) {
 }
 
 // A fake sudo checks that the quoting of a become command survives the login
-// shell and sudo's sh, with quotes in the env, the directory and the command.
+// shell and sudo's sh, with quotes in the env, the directory and the command,
+// and that the env is read from stdin.
 func TestBecomeCmdStringRuns(t *testing.T) {
 	bin := t.TempDir()
 	log := filepath.Join(bin, "sudo.log")
@@ -370,12 +371,15 @@ func TestBecomeCmdStringRuns(t *testing.T) {
 	}
 
 	for _, shell := range []string{"", "bash -c", "sh -e -c"} {
-		line := remoteCmdString([]string{"FOO=it's \"q\" $HOME"}, dir, shell, `printf '%s|%s\n' "$FOO" "$(pwd)"`, &Become{User: "deploy", Prompt: "[p]"})
-		out, err := exec.Command("sh", "-c", line).CombinedOutput()
+		env := []string{"FOO=it's \"q\" $HOME\nsecond line"}
+		line := remoteCmdString(env, dir, shell, `printf '%s|%s\n' "$FOO" "$(pwd)"`, &Become{User: "deploy", Prompt: "[p]"})
+		cmd := exec.Command("sh", "-c", line)
+		cmd.Stdin = strings.NewReader(becomeEnv(env))
+		out, err := cmd.Output()
 		if err != nil {
 			t.Fatalf("shell %q: %v: %s", shell, err, out)
 		}
-		want := "it's \"q\" $HOME|" + dir + "\n"
+		want := "it's \"q\" $HOME\nsecond line|" + dir + "\n"
 		if string(out) != want {
 			t.Errorf("shell %q: got %q, want %q", shell, out, want)
 		}

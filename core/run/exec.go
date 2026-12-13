@@ -59,6 +59,10 @@ type Run struct {
 	// [optional]
 	Canceler *Canceler
 
+	// BecomeCache shares the become passwords between the runs of several tasks,
+	// so they're asked for and evaluated once [optional]
+	BecomeCache *BecomeCache
+
 	// The password sudo asks for, of the servers that have one, by server name,
 	// set by ResolveBecomePasswords
 	becomePasswords map[string]string
@@ -1480,7 +1484,8 @@ func (run *Run) cmdBecome(cmd *dao.TaskCmd, task *dao.Task, server *dao.Server) 
 		return nil
 	}
 
-	return &Become{User: user, Password: run.becomePasswords[server.Name], CantAsk: run.becomeCantAsk[server.Name]}
+	password, found := run.becomePasswords[server.Name]
+	return &Become{User: user, Password: password, Empty: found && password == "", CantAsk: run.becomeCantAsk[server.Name]}
 }
 
 // ResolveBecomePasswords finds the password sudo asks for, for each server a
@@ -1509,36 +1514,45 @@ func (run *Run) ResolveBecomePasswords(runFlags *core.RunFlags) error {
 		ctx = run.Canceler.Context()
 	}
 
+	cache := run.BecomeCache
+	if cache == nil {
+		cache = &BecomeCache{}
+	}
+	if cache.evaluated == nil {
+		cache.evaluated = map[string]string{}
+	}
+
 	// Evaluated once each, as a command like `pass show` may ask for input too
-	evaluated := map[string]string{}
 	evaluate := func(raw string) (string, error) {
-		if pw, ok := evaluated[raw]; ok {
+		if pw, ok := cache.evaluated[raw]; ok {
 			return pw, nil
 		}
 		pw, err := dao.EvaluatePasswordContext(ctx, raw)
 		if err != nil {
 			return "", err
 		}
-		evaluated[raw] = pw
+		// sudo reads one line, and commands like `pass show` print more
+		pw, _, _ = strings.Cut(pw, "\n")
+		pw = strings.TrimSuffix(pw, "\r")
+		cache.evaluated[raw] = pw
 		return pw, nil
 	}
 
 	passwords := map[string]string{}
 	cantAsk := map[string]bool{}
-	asked, haveAsked := "", false
 	ask := func(server string) error {
 		if run.NoPrompt {
 			cantAsk[server] = true
 			return nil
 		}
-		if !haveAsked {
+		if cache.asked == nil {
 			pw, err := askBecomePassword()
 			if err != nil {
 				return err
 			}
-			asked, haveAsked = pw, true
+			cache.asked = &pw
 		}
-		passwords[server] = asked
+		passwords[server] = *cache.asked
 		return nil
 	}
 
@@ -1550,7 +1564,7 @@ func (run *Run) ResolveBecomePasswords(runFlags *core.RunFlags) error {
 			err = ask(server.Name)
 		case server.BecomePassword != nil:
 			passwords[server.Name], err = evaluate(*server.BecomePassword)
-		case run.Config.BecomeAskPass:
+		case run.Config.BecomeAskPass && (!run.NoPrompt || run.Config.BecomePassword == nil):
 			err = ask(server.Name)
 		case run.Config.BecomePassword != nil:
 			passwords[server.Name], err = evaluate(*run.Config.BecomePassword)
@@ -1565,8 +1579,13 @@ func (run *Run) ResolveBecomePasswords(runFlags *core.RunFlags) error {
 	return nil
 }
 
-// askBecomePassword asks for the password of the user to become, on the
-// terminal
+// BecomeCache holds the become passwords that were asked for and evaluated
+type BecomeCache struct {
+	asked     *string           // nil until asked for
+	evaluated map[string]string // by become_password
+}
+
+// askBecomePassword asks for the password for sudo on the terminal
 func askBecomePassword() (string, error) {
 	if !term.IsTerminal(int(syscall.Stdin)) {
 		return "", errors.New("become_ask_pass and --become-ask-pass need a terminal to ask for the password on")

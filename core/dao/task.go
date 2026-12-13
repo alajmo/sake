@@ -1,6 +1,7 @@
 package dao
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"math"
@@ -359,7 +360,14 @@ func (c *ConfigYAML) ParseTasksYAML() ([]Task, []ResourceErrors[Task]) {
 				}
 
 				ref := taskYAML.Tasks[k]
-				if ref.Become != nil && *ref.Become && ((ref.Local != nil && *ref.Local) || (ref.TTY != nil && *ref.TTY)) {
+				// A command is local or tty if it says so, else if the task does.
+				// A task reference takes that from the task it references.
+				local, tty := ref.Local != nil && *ref.Local, ref.TTY != nil && *ref.TTY
+				if ref.Cmd != "" {
+					local = *cmp.Or(ref.Local, &taskYAML.Local)
+					tty = *cmp.Or(ref.TTY, &taskYAML.TTY)
+				}
+				if ref.Become != nil && *ref.Become && (local || tty) {
 					taskErrors[j].Errors = append(taskErrors[j].Errors, errors.New("become cannot be used in a local or tty command"))
 				}
 

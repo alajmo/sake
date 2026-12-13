@@ -39,7 +39,8 @@ type Server struct {
 	IdentityFile *string
 	Password     *string
 
-	// The password of become_user for sudo, or a command that prints it
+	// The password sudo asks for, that of the user that connects to the server,
+	// or a command that prints it
 	BecomePassword *string
 
 	// Internal

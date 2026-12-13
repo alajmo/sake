@@ -290,7 +290,7 @@ func runCmd(config *dao.Config, configErr *error) *cobra.Command {
 	cmd.Flags().StringVarP(&runFlags.IdentityFile, "identity-file", "i", "", "set identity file")
 	cmd.Flags().StringVarP(&runFlags.User, "user", "U", "", "set ssh user")
 	cmd.Flags().StringVar(&runFlags.Password, "password", "", "set ssh password")
-	cmd.Flags().BoolVarP(&runFlags.BecomeAskPass, "become-ask-pass", "K", false, "ask for the password of become_user, for sudo")
+	cmd.Flags().BoolVarP(&runFlags.BecomeAskPass, "become-ask-pass", "K", false, "ask for the sudo password of the user that connects to the server")
 	cmd.Flags().StringVar(&runFlags.KnownHostsFile, "known-hosts-file", "", "set known hosts file")
 
 	return &cmd
@@ -335,6 +335,8 @@ func runTask(
 		err := config.ParseInventory(userArgs)
 		core.CheckIfError(err)
 
+		// The tasks share the become passwords, so sudo's is asked for once
+		becomeCache := &run.BecomeCache{}
 		for _, task := range tasks {
 			servers, err := config.GetTaskServers(task, runFlags, setRunFlags)
 			core.CheckIfError(err)
@@ -342,7 +344,7 @@ func runTask(
 			if len(servers) == 0 {
 				fmt.Println("No targets")
 			} else {
-				target := run.Run{Servers: servers, Task: task, Config: *config}
+				target := run.Run{Servers: servers, Task: task, Config: *config, BecomeCache: becomeCache}
 				err := target.RunTask(userArgs, runFlags, setRunFlags)
 				core.CheckIfError(err)
 			}

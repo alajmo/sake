@@ -108,17 +108,22 @@ func TestParseTaskThemeFlag(t *testing.T) {
 func TestBecomeCmdString(t *testing.T) {
 	root := &Become{User: "root", Prompt: "[p]"}
 	env := []string{"FOO=it's"}
-	// What the login shell runs for sudo's sh: the stdin of the command is /dev/null
-	wrap := func(user, script string) string {
-		return "sudo -S -p '[p]' -u '" + user + "' -H -- sh -c " + shellQuote("exec </dev/null; "+script)
+	// What the login shell runs for sudo's sh: it says it started, reads the
+	// env from stdin, and runs the command with /dev/null as stdin
+	wrap := func(user, cd, cmd string) string {
+		script := `printf %s '[p-start]' >&2; while IFS= read -r __sake_line; do [ "$__sake_line" = sake-env ] && break; done; __sake_env=$(cat); ` + cd + `eval "$__sake_env"; ` +
+			`[ "${__sake_env_ok-}" = 1 ] || { echo 'sake: the env of the command did not arrive' >&2; exit 1; }; ` +
+			`unset __sake_line __sake_env __sake_env_ok; exec </dev/null; ` + cmd
+		return "sudo -S -p '[p]' -u '" + user + "' -H -- sh -c " + shellQuote(script)
 	}
 
-	test.CheckEqS(t, remoteCmdString(nil, "", "", "id -un", root), `sudo -S -p '[p]' -u 'root' -H -- sh -c 'exec </dev/null; id -un'`)
-	test.CheckEqS(t, remoteCmdString(nil, "", "bash -c", "echo 'a'", root), wrap("root", `bash -c 'echo '\''a'\'''`))
+	test.CheckEqS(t, remoteCmdString(nil, "", "", "id -un", root), wrap("root", "", "id -un"))
+	test.CheckEqS(t, remoteCmdString(nil, "", "bash -c", "echo 'a'", root), wrap("root", "", `bash -c 'echo '\''a'\'''`))
+	// The env isn't in the command line, as sudo logs it
 	test.CheckEqS(t, remoteCmdString(env, "/opt/app", "", "pwd", &Become{User: "deploy", Prompt: "[p]"}),
-		wrap("deploy", `CDPATH= cd -- '/opt/app' || exit 1;export FOO='it'\''s'; pwd`))
+		wrap("deploy", `CDPATH= cd -- '/opt/app' || exit 1; `, "pwd"))
 	// A user can't be read as an option, and the password is never in the command line
-	test.CheckEqS(t, remoteCmdString(nil, "", "", "id", &Become{User: "-s", Prompt: "[p]", Password: "secret"}), wrap("-s", "id"))
+	test.CheckEqS(t, remoteCmdString(nil, "", "", "id", &Become{User: "-s", Prompt: "[p]", Password: "secret"}), wrap("-s", "", "id"))
 }
 
 func TestResolveBecomeAndCmdBecome(t *testing.T) {
@@ -204,6 +209,44 @@ func TestResolveBecomePasswords(t *testing.T) {
 		}
 	})
 
+	t.Run("shared by the tasks", func(t *testing.T) {
+		counter := filepath.Join(t.TempDir(), "count")
+		cfg := dao.Config{BecomePassword: str("$(echo x >> " + counter + "; echo pw)")}
+		typed := "typed"
+		// As if it had been asked for, for an earlier task
+		cache := &BecomeCache{asked: &typed}
+		for range 2 {
+			run := &Run{Servers: servers[2:3], Task: task, Config: cfg, BecomeCache: cache}
+			if err := run.ResolveBecomePasswords(&core.RunFlags{}); err != nil || run.becomePasswords["plain"] != "pw" {
+				t.Fatalf("config: %v, %v", run.becomePasswords, err)
+			}
+			run = &Run{Servers: servers[2:3], Task: task, BecomeCache: cache}
+			if err := run.ResolveBecomePasswords(&core.RunFlags{BecomeAskPass: true}); err != nil || run.becomePasswords["plain"] != "typed" {
+				t.Fatalf("asked: %v, %v", run.becomePasswords, err)
+			}
+		}
+		if out, _ := os.ReadFile(counter); strings.Count(string(out), "x") != 1 {
+			t.Errorf("evaluated %q", out)
+		}
+	})
+
+	t.Run("first line", func(t *testing.T) {
+		run := &Run{Servers: servers[2:3], Task: task, Config: dao.Config{BecomePassword: str(`$(printf 'pw\r\nuser: x\n')`)}}
+		if err := run.ResolveBecomePasswords(&core.RunFlags{}); err != nil || run.becomePasswords["plain"] != "pw" {
+			t.Errorf("got %q, %v", run.becomePasswords, err)
+		}
+	})
+
+	t.Run("empty", func(t *testing.T) {
+		run := &Run{Servers: servers[2:3], Task: task, Config: dao.Config{BecomePassword: str("$(true)")}}
+		if err := run.ResolveBecomePasswords(&core.RunFlags{}); err != nil {
+			t.Fatal(err)
+		}
+		if b := run.cmdBecome(&task.Tasks[0], task, &servers[2]); b == nil || !b.Empty {
+			t.Errorf("got %v", b)
+		}
+	})
+
 	t.Run("failing command", func(t *testing.T) {
 		run := &Run{Servers: []dao.Server{{Name: "a", Become: yes, BecomePassword: str("$(exit 1)")}}, Task: task}
 		if err := run.ResolveBecomePasswords(&core.RunFlags{}); err == nil {
@@ -243,6 +286,15 @@ func TestResolveBecomePasswords(t *testing.T) {
 		// and the command says so, instead of telling to set what is set
 		if b := run.cmdBecome(&task.Tasks[0], task, &servers[2]); b == nil || !b.CantAsk {
 			t.Errorf("no prompt: %v", b)
+		}
+
+		// With become_ask_pass, the config's password is used when it can't ask
+		run = &Run{Servers: servers[2:3], Task: task, NoPrompt: true, Config: dao.Config{BecomeAskPass: true, BecomePassword: str("cfg")}}
+		if err := run.ResolveBecomePasswords(&core.RunFlags{}); err != nil {
+			t.Fatal(err)
+		}
+		if b := run.cmdBecome(&task.Tasks[0], task, &servers[2]); b == nil || b.Password != "cfg" || b.CantAsk {
+			t.Errorf("no prompt, config password: %v", b)
 		}
 	})
 }

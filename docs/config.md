@@ -42,7 +42,7 @@ become: true
 # The user to become when become is true. It defaults to root [optional]
 become_user: root
 
-# Password for sudo, when it asks for one. Accepts either a string or a shell command.
+# Password of the user that connects, for when sudo asks for it. A string or a shell command.
 # It's sent on the standard input of sudo, never on the command line [optional]
 become_password: $(pass show sudo)
 

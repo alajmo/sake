@@ -5,7 +5,7 @@ WantErr: true
 
 ---
 
-172.24.2.2 | sake: sudo needs a password for root, set become_password or become_ask_pass, or allow sudo without one (NOPASSWD)
+172.24.2.2 | sake: sudo needs a password to become root, set become_password or become_ask_pass, or allow sudo without one (NOPASSWD)
 172.24.2.2 | sudo: Authentication required but not attempted
 172.24.2.2 | Process exited with status 1
                                                                      

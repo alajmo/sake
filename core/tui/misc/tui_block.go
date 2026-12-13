@@ -74,7 +74,7 @@ type SubTaskInfo struct {
 }
 
 // FormatTaskBlock formats a task description in mani-style block format
-func FormatTaskBlock(name, desc, cmd string, local bool, tty bool, attach bool, localDir string, remoteDir string, shell string, envs []string, tags []string, subTasks []SubTaskInfo, spec, target, theme string) string {
+func FormatTaskBlock(name, desc, cmd string, local bool, tty bool, attach bool, localDir string, remoteDir string, shell string, become string, becomeUser string, envs []string, tags []string, subTasks []SubTaskInfo, spec, target, theme string) string {
 	output := "\n"
 
 	output += FormatKeyValue(false, "", "name", ":", name, nil)
@@ -98,6 +98,8 @@ func FormatTaskBlock(name, desc, cmd string, local bool, tty bool, attach bool, 
 	if shell != "" {
 		output += FormatKeyValue(false, "", "shell", ":", shell, nil)
 	}
+
+	output += formatBecome(become, becomeUser)
 
 	if spec != "" {
 		output += FormatKeyValue(false, "", "spec", ":", spec, nil)
@@ -162,7 +164,7 @@ func FormatTaskBlock(name, desc, cmd string, local bool, tty bool, attach bool, 
 }
 
 // FormatServerBlock formats a server description in mani-style block format
-func FormatServerBlock(name, desc, host, user string, port uint16, local bool, tags []string, bastions []string, identityFile string, localDir string, remoteDir string) string {
+func FormatServerBlock(name, desc, host, user string, port uint16, local bool, tags []string, bastions []string, identityFile string, localDir string, remoteDir string, become string, becomeUser string) string {
 	output := "\n"
 
 	output += FormatKeyValue(false, "", "name", ":", name, nil)
@@ -199,10 +201,24 @@ func FormatServerBlock(name, desc, host, user string, port uint16, local bool, t
 		output += FormatKeyValue(false, "", "remote_dir", ":", remoteDir, nil)
 	}
 
+	output += formatBecome(become, becomeUser)
+
 	if len(tags) > 0 {
 		output += FormatKeyValue(false, "", "tags", ":", strings.Join(tags, ", "), nil)
 	}
 
 	output += "\n"
+	return output
+}
+
+// formatBecome formats the become settings that are set
+func formatBecome(become string, becomeUser string) string {
+	output := ""
+	if become != "" {
+		output += FormatKeyValue(false, "", "become", ":", become, nil)
+	}
+	if becomeUser != "" {
+		output += FormatKeyValue(false, "", "become_user", ":", becomeUser, nil)
+	}
 	return output
 }

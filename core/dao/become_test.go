@@ -135,6 +135,8 @@ func TestBecomeOnLocalIsAnError(t *testing.T) {
 		{"local task", "tasks:\n  t:\n    local: true\n    become: true\n    cmd: id\n"},
 		{"tty task", "tasks:\n  t:\n    tty: true\n    become: true\n    cmd: id\n"},
 		{"local command", "tasks:\n  t:\n    tasks:\n      - cmd: id\n        local: true\n        become: true\n"},
+		{"command of a local task", "tasks:\n  t:\n    local: true\n    tasks:\n      - cmd: id\n        become: true\n"},
+		{"command of a tty task", "tasks:\n  t:\n    tty: true\n    tasks:\n      - cmd: id\n        become: true\n"},
 	}
 	for _, tt := range tests {
 		_, err := parseTestConfig(t, tt.yaml)
@@ -179,5 +181,25 @@ tasks:
 	}
 	if s := config.Servers[1]; s.BecomePassword != nil {
 		t.Errorf("db: %v", *s.BecomePassword)
+	}
+}
+
+// A command that's not local, though its task is, can become another user, and
+// so can a reference, which takes local from the task it references
+func TestBecomeOnRemoteCommandOfLocalTask(t *testing.T) {
+	_, err := parseTestConfig(t, `tasks:
+  base:
+    cmd: id
+  t:
+    local: true
+    tasks:
+      - cmd: id
+        local: false
+        become: true
+      - task: base
+        become: true
+`)
+	if err != nil {
+		t.Fatal(err)
 	}
 }
